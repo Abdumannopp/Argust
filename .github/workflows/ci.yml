@@ -18,12 +18,12 @@ jobs:
           POSTGRES_USER: legion
           POSTGRES_PASSWORD: legion-ops
           POSTGRES_DB: legion_ops
-        ports: ["55434:5432"]
+        # No fixed host port: Docker picks a free one, so a port already taken
+        # on the runner cannot stop the database from starting.
+        ports: ["5432"]
         options: >-
           --health-cmd "pg_isready -U legion" --health-interval 5s
           --health-timeout 5s --health-retries 10
-    env:
-      DATABASE_URL: postgresql://legion:legion-ops@localhost:55434/legion_ops
     steps:
       - uses: actions/checkout@v7
       # Fails if anyone adds continue-on-error or unhooks the security gate.
@@ -43,6 +43,8 @@ jobs:
             sudo apt-get update && sudo apt-get install -y postgresql-client age
           fi
       - name: Backup, verify and restore against real Postgres
+        env:
+          DATABASE_URL: postgresql://legion:legion-ops@localhost:${{ job.services.postgres.ports['5432'] }}/legion_ops
         run: bash ops/tests/test-backup-restore.sh
       - name: Wazuh integration script (retries, spool, drain)
         run: python3 -m unittest integrations/test_custom_legion.py
