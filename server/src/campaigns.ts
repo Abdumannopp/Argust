@@ -31,6 +31,10 @@
  *                       sign-ins, or failing against many accounts (spraying).
  *   account_compromise  the same address then signs in to an account it was
  *                       failing against: the password was guessed or stolen.
+ *   multi_platform      different security platforms (say the EDR and the identity
+ *                       provider, or the cloud and the SIEM) report the same attacking
+ *                       address, or serious alerts on the same host or account, within
+ *                       the hour: one attack seen from several sides.
  *   slow_intrusion      cyber espionage: on one host over days, persistence
  *                       plus command-and-control, exfiltration or credential
  *                       dumping — quiet, patient, the opposite of rapid_chain.
@@ -57,7 +61,7 @@ export const CORRELATION_SOURCE = "legion-correlation";
 export const CAMPAIGN_RULES = [
   "rapid_chain", "wide_sweep", "swarm", "velocity", "ai_manipulation",
   "ransomware", "mailbox_takeover", "phishing_execution", "supply_chain", "slow_intrusion",
-  "credential_attack", "account_compromise",
+  "credential_attack", "account_compromise", "multi_platform",
 ] as const;
 export type CampaignRule = (typeof CAMPAIGN_RULES)[number];
 
@@ -70,6 +74,8 @@ export const THRESHOLDS = {
   credential_attack: { windowMinutes: 10, failures: 10, accounts: 5 },
   /** A successful sign-in to an account from the address that just failed against it. */
   account_compromise: { windowMinutes: 30, failuresBefore: 3 },
+  /** The same attacker address, or the same host or account, reported by this many different platforms. */
+  multi_platform: { windowMinutes: 60, platforms: 2 },
   /** File changes on one host that look like encryption in progress. */
   ransomware: { windowMinutes: 10, fileChanges: 50 },
   /** An install, then attacker activity on the same host. */
@@ -254,6 +260,42 @@ async function signInDetections(tenantId: string, ip: string, want: { failures: 
   return found;
 }
 
+/**
+ * One attack seen from several sides: the same attacking address, or the same host or account, in the alerts of
+ * two or more DIFFERENT platforms within the hour. Argust's own alerts (legion-…) are not platforms. For a host or
+ * account each platform must have a high or critical alert: a busy server is in every tool's ordinary noise.
+ * Skipped while such a campaign is already active for the subject, so a flood stays cheap.
+ */
+/** Vulnerability scanners: they report weaknesses, not attacks. */
+export const SCANNER_SOURCES: ReadonlySet<string> = new Set(["tenable", "qualys"]);
+
+async function acrossPlatforms(tenantId: string, by: "source_ip" | "target", subject: string): Promise<Detection[]> {
+  if (await hasActive(tenantId, "multi_platform", subject)) return [];
+  const th = THRESHOLDS.multi_platform;
+  const rows = await queryAll<{ t: Date; source: string; severity: Severity; source_ip: string | null; target: string | null; mitre_technique: string | null }>(
+    `SELECT ${EVENT_TIME} AS t, source, severity, source_ip, target, mitre_technique
+       FROM alerts
+      WHERE tenant_id = $1 AND ${by === "source_ip" ? "source_ip" : "target"} = $2 AND source NOT LIKE 'legion-%'
+        -- A weakness a scanner found is not an attack in progress: it never counts as a platform seeing one.
+        AND source <> ALL($4::text[]) AND title !~* 'CVE-[0-9]{4}-[0-9]{4,7} affects '
+        AND created_at >= now() - interval '1 day'
+        AND ${EVENT_TIME} >= now() - make_interval(mins => $3)
+      ORDER BY created_at DESC
+      LIMIT 500`,
+    [tenantId, subject, th.windowMinutes, [...SCANNER_SOURCES]],
+  );
+  const counted = by === "source_ip" ? rows : rows.filter((r) => r.severity === "high" || r.severity === "critical");
+  const platforms = distinct(counted.map((r) => r.source));
+  if (platforms.length < th.platforms) return [];
+  const used = rows.filter((r) => platforms.includes(r.source));
+  return [{
+    rule: "multi_platform", subject, alertCount: used.length,
+    sources: distinct(used.map((r) => r.source_ip)).filter((ip) => isIP(ip) !== 0), targets: distinct(used.map((r) => r.target)),
+    techniques: parentTechniques(used.map((r) => r.mitre_technique)), minutes: spanMinutes(used),
+    sourceIp: by === "source_ip" ? subject : null, target: by === "target" ? subject : null, signals: platforms,
+  }];
+}
+
 async function byTarget(tenantId: string, target: string): Promise<Detection[]> {
   const rows = await queryAll<{ t: Date; source_ip: string; mitre_technique: string | null }>(
     `SELECT ${EVENT_TIME} AS t, source_ip, mitre_technique
@@ -291,21 +333,24 @@ const labels = (signs: ThreatSign[]) => [...new Set(signs.map((s) => s.label))];
 function threatDetections(alert: Alert): Detection[] {
   const signs = threatSigns(`${alert.title}\n${alert.summary}`);
   if (!signs.length) return [];
-  const techniques = parentTechniques([alert.mitre_technique]);
+  const fromEvent = parentTechniques([alert.mitre_technique]);
+  // The event's own techniques, plus those the matched signs prove (THREAT_SIGNS[].technique).
+  const withSigns = (s: ThreatSign[]) => [...new Set([...fromEvent, ...s.map((x) => x.technique).filter((t): t is string => Boolean(t))])];
+  const techniques = fromEvent;
   const host = alert.target ?? alert.source_ip ?? alert.id;
   const base = { alertCount: 1, sources: alert.source_ip ? [alert.source_ip] : [], targets: alert.target ? [alert.target] : [], techniques, minutes: 0, sourceIp: alert.source_ip, target: alert.target };
   const found: Detection[] = [];
   const ransom = strong(signs, "ransomware");
-  if (ransom.length) found.push({ ...base, rule: "ransomware", subject: host, signals: labels(ransom) });
+  if (ransom.length) found.push({ ...base, techniques: withSigns(ransom), rule: "ransomware", subject: host, signals: labels(ransom) });
   const mailbox = strong(signs, "bec", "ai_deception");
   if (mailbox.length) {
     const account = userFromLog(alert.summary) ?? userFromLog(alert.title);
-    found.push({ ...base, rule: "mailbox_takeover", subject: account ?? host, signals: labels(mailbox) });
+    found.push({ ...base, techniques: withSigns(mailbox), rule: "mailbox_takeover", subject: account ?? host, signals: labels(mailbox) });
   }
   const phish = strong(signs, "phishing");
-  if (phish.length) found.push({ ...base, rule: "phishing_execution", subject: host, signals: labels(phish) });
+  if (phish.length) found.push({ ...base, techniques: withSigns(phish), rule: "phishing_execution", subject: host, signals: labels(phish) });
   const supply = strong(signs, "supply_chain");
-  if (supply.length) found.push({ ...base, rule: "supply_chain", subject: host, signals: labels(supply) });
+  if (supply.length) found.push({ ...base, techniques: withSigns(supply), rule: "supply_chain", subject: host, signals: labels(supply) });
   return found;
 }
 
@@ -412,7 +457,7 @@ const list = (xs: string[], n = 8) => (xs.length > n ? `${xs.slice(0, n).join(",
 const SEVERITY: Record<CampaignRule, Severity> = {
   rapid_chain: "critical", swarm: "critical", wide_sweep: "high", velocity: "high", ai_manipulation: "high",
   ransomware: "critical", mailbox_takeover: "high", phishing_execution: "high", supply_chain: "high", slow_intrusion: "critical",
-  credential_attack: "high", account_compromise: "critical",
+  credential_attack: "high", account_compromise: "critical", multi_platform: "high",
 };
 
 /** The announcing alert's wording. English, like every sensor alert title. */
@@ -450,7 +495,7 @@ export function describe(d: Detection): { title: string; summary: string } {
         title: `Attempt to manipulate AI analysis${d.sourceIp ? ` from ${d.sourceIp}` : ""}`,
         summary: `An event contains text written to instruct an AI system rather than a person (${(d.signals ?? []).join(", ")}). `
           + "Attackers plant such text in usernames, URLs, user agents or file names, expecting an AI to triage the logs and be told to ignore them. "
-          + "Legion does not follow instructions found in alert data, but the attempt itself shows a deliberate attacker who knows AI is watching.",
+          + "Argust does not follow instructions found in alert data, but the attempt itself shows a deliberate attacker who knows AI is watching.",
       };
     case "ransomware":
       return {
@@ -483,14 +528,22 @@ export function describe(d: Detection): { title: string; summary: string } {
         title: `Password attack from ${d.subject}: ${list(d.signals ?? [], 2)}`,
         summary: `One address (${d.subject}) is trying to sign in without permission: ${list(d.signals ?? [])} within ${d.minutes} minute(s)`
           + `${d.targets.length ? ` on ${list(d.targets)}` : ""}. This is password guessing or password spraying (one password tried against many accounts). `
-          + "With automatic response on, Legion blocks the address on your Wazuh manager. Make sure every exposed account has a second factor (MFA).",
+          + "With automatic response on, Argust blocks the address on your Wazuh manager. Make sure every exposed account has a second factor (MFA).",
       };
     case "account_compromise":
       return {
         title: `Account broken into: ${d.subject} signed in from ${d.sourceIp ?? "an attacking address"} after failed attempts`,
         summary: `The address ${d.sourceIp ?? "(unknown)"} failed to sign in to ${d.subject} and then succeeded (${list(d.signals ?? [])}). `
-          + "The password was guessed or stolen, often by phishing. With automatic response on, Legion blocks the address. "
+          + "The password was guessed or stolen, often by phishing. With automatic response on, Argust blocks the address. "
           + `Now: reset the password of ${d.subject}, end its sessions, require a second factor, and check what the account did after the sign-in.`,
+      };
+    case "multi_platform":
+      return {
+        title: `One attack seen by ${(d.signals ?? []).length} platforms: ${d.subject}`,
+        summary: `${list(d.signals ?? [])} each reported ${d.sourceIp ? `the address ${d.subject}` : `serious alerts on ${d.subject}`} within ${d.minutes} minute(s) (${d.alertCount} alerts`
+          + `${d.targets.length ? `; affected: ${list(d.targets)}` : ""}${!d.sourceIp && d.sources.length ? `; from ${list(d.sources)}` : ""}). `
+          + "Separate tools seeing the same thing is stronger evidence than any one of them, and together they show how far the attack has reached. "
+          + "Read the alerts of each platform as one incident, and confirm the address or account from a second source before blocking it.",
       };
     case "slow_intrusion":
       return {
@@ -567,6 +620,10 @@ export async function correlate(tenantId: string, alerts: Alert[], opts: { realt
     detections.push(...await bySource(tenantId, ip, { failures: kinds.some((k) => k.failed), success: kinds.some((k) => k.ok) }));
   }
   for (const target of distinct(fresh.map((a) => a.target))) detections.push(...await byTarget(tenantId, target));
+  // Seen from several sides: only alerts that came from a platform (not Argust's own) can start this.
+  const external = fresh.filter((a) => !a.source.startsWith("legion-") && !SCANNER_SOURCES.has(a.source));
+  for (const ip of distinct(external.map((a) => a.source_ip)).filter((ip) => isIP(ip) !== 0)) detections.push(...await acrossPlatforms(tenantId, "source_ip", ip));
+  for (const target of distinct(external.map((a) => a.target))) detections.push(...await acrossPlatforms(tenantId, "target", target));
   for (const a of fresh) { const m = manipulation(a); if (m) detections.push(m); }
   for (const a of fresh) {
     detections.push(...threatDetections(a));
@@ -607,7 +664,7 @@ export async function threatCoverage(tenantId: string): Promise<{ windowDays: nu
     `SELECT id, created_at, title, left(summary, 4000) AS summary FROM alerts
       WHERE tenant_id = $1 AND source NOT LIKE 'legion-%' AND created_at >= now() - make_interval(days => $2)
       ORDER BY created_at DESC LIMIT 2000`,
-    // Legion's own alerts (legion-correlation, legion-payments, legion-agent-security,
+    // Argust's own alerts (legion-correlation, legion-payments, legion-agent-security,
     // legion-monitor) describe attacks in words like "mailbox" and "email": they are
     // not evidence of what the sensors send, and must not make a blind spot look watched.
     [tenantId, COVERAGE_DAYS],

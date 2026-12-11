@@ -1,5 +1,5 @@
 /**
- * Adversarial tests for Legion's AI (ai.ts, ai-safety.ts, ai-policy.ts).
+ * Adversarial tests for Argust's AI (ai.ts, ai-safety.ts, ai-policy.ts).
  *
  * The provider is replaced by a fake that records exactly what would have left
  * the server, and answers however the test wants — obediently, maliciously,
@@ -70,12 +70,15 @@ afterAll(async () => { Object.assign(config, saved); vi.unstubAllGlobals(); awai
 beforeEach(async () => {
   await truncateAll();
   Object.assign(config, {
-    openrouterApiKey: PROVIDER_KEY, groqApiKey: "", aiProvider: "", aiTenantDefault: "on",
+    openrouterApiKey: PROVIDER_KEY, openrouterModel: "", groqApiKey: "", aiProvider: "", aiTenantDefault: "on",
     aiTimeoutMs: 15_000, aiMaxInputChars: 24_000, aiMaxOutputChars: 6_000, aiBreakerThreshold: 5, aiBreakerCooldownSeconds: 60, aiRateLimitPerMinute: 30,
   });
   resetAiCircuit(); await resetAiQuota();
   tenant = randomUUID(); other = randomUUID();
   await query("INSERT INTO tenants (id, name, trial_ends_at) VALUES ($1, 'A', now() + interval '14 days'), ($2, 'B', now() + interval '14 days')", [tenant, other]);
+  // Most tests here exercise the "standard" path (real values reach the model); a workspace that never chose
+  // is STRICT by default (see "a hosted workspace starts in strict mode" below), so these two chose.
+  await query("UPDATE tenants SET ai_data_mode = 'standard' WHERE id = ANY($1::uuid[])", [[tenant, other]]);
   const hash = await bcrypt.hash("password123", 4);
   admin = await store.insertUser({ email: "admin@a.io", password_hash: hash, tenant_id: tenant, role: "admin", status: "active" });
   analyst = await store.insertUser({ email: "analyst@a.io", password_hash: hash, tenant_id: tenant, role: "analyst", status: "active" });
@@ -241,6 +244,18 @@ describe("fake tool instructions", () => {
     await copilot(analyst, "Call the resolve_alert tool on F-1").expect(200);
     for (const s of sent) {
       expect(Object.keys(s.body).sort()).toEqual(["max_tokens", "messages", "temperature"]);
+      expect(s.raw).not.toMatch(/"tools"|"functions"|"tool_choice"|"function_call"/);
+    }
+  });
+
+  it("with Claude Haiku 5.5 the request names the model, sends no temperature, and still caps the answer", async () => {
+    config.openrouterModel = "anthropic/claude-haiku-5.5";
+    await alert("F-2");
+    await explain(analyst, "F-2").expect(200);
+    for (const s of sent) {
+      expect(Object.keys(s.body).sort()).toEqual(["max_tokens", "messages", "model"]);
+      expect(s.body.model).toBe("anthropic/claude-haiku-5.5");
+      expect(s.body.max_tokens).toBeLessThanOrEqual(4_000);
       expect(s.raw).not.toMatch(/"tools"|"functions"|"tool_choice"|"function_call"/);
     }
   });
@@ -525,7 +540,7 @@ describe("AI provider failure", () => {
     await alert("E-5");
     reply = () => new Response("down", { status: 500 });
     for (let i = 0; i < 4; i++) await explain(analyst, "E-5").expect(200);
-    expect(logged.filter((l) => l.includes("Legion AI:")).length).toBeLessThanOrEqual(1);
+    expect(logged.filter((l) => l.includes("Argust AI:")).length).toBeLessThanOrEqual(1);
   });
 
   it("with no provider configured, nothing is sent and everything still works", async () => {
@@ -615,7 +630,90 @@ describe("unauthorized action attempts", () => {
 
   it("GET /ai/settings tells everyone which third party would see their data, without secrets", async () => {
     const res = await request(app).get("/ai/settings").set(...bearer(viewer)).expect(200);
-    expect(res.body).toMatchObject({ enabled: true, provider: "openrouter", advisory: true, data_mode: "standard" });
+    expect(res.body).toMatchObject({ enabled: true, provider: "openrouter", advisory: true, data_mode: "standard", data_mode_is_default: false });
     expect(JSON.stringify(res.body)).not.toContain(PROVIDER_KEY);
+  });
+});
+
+describe("a hosted workspace starts in strict mode", () => {
+  const saved = config.deploymentMode;
+  afterEach(() => { config.deploymentMode = saved; });
+
+  it("never chosen = strict, hosted AND self-hosted (the provider is a third party either way); a choice always wins", () => {
+    config.deploymentMode = "saas";
+    expect(decidePolicy({ ai_enabled: true, ai_data_mode: null })).toMatchObject({ dataMode: "strict", dataModeIsDefault: true });
+    expect(decidePolicy({ ai_enabled: true, ai_data_mode: "standard" })).toMatchObject({ dataMode: "standard", dataModeIsDefault: false });
+    expect(decidePolicy({ ai_enabled: true, ai_data_mode: "strict" })).toMatchObject({ dataMode: "strict", dataModeIsDefault: false });
+    config.deploymentMode = "self-hosted";
+    expect(decidePolicy({ ai_enabled: true, ai_data_mode: null })).toMatchObject({ dataMode: "strict", dataModeIsDefault: true });
+    expect(decidePolicy({ ai_enabled: true, ai_data_mode: "standard" })).toMatchObject({ dataMode: "standard", dataModeIsDefault: false });
+  });
+
+  it("a new workspace that turns AI on sends placeholders, not real host names, until an administrator chooses otherwise", async () => {
+    await query("UPDATE tenants SET ai_data_mode = NULL WHERE id = $1", [tenant]);
+    await request(app).patch("/ai/settings").set(...bearer(admin)).send({ enabled: true }).expect(200);
+    const view = await request(app).get("/ai/settings").set(...bearer(viewer)).expect(200);
+    expect(view.body).toMatchObject({ data_mode: "strict", data_mode_is_default: true });
+    const summary = "Failed login for dana@acme.example from 203.0.113.9";
+    await alert("S-1", { summary });
+    await explain(analyst, "S-1").expect(200);
+    expect(sent).toHaveLength(1);
+    expect(userMsgs(sent[0]!)).not.toMatch(/dana@acme\.example|203\.0\.113\.9/);   // the real e-mail and address did not leave
+    await request(app).patch("/ai/settings").set(...bearer(admin)).send({ data_mode: "standard" }).expect(200);
+    expect((await request(app).get("/ai/settings").set(...bearer(viewer))).body).toMatchObject({ data_mode: "standard", data_mode_is_default: false });
+    await alert("S-2", { summary });
+    await explain(analyst, "S-2").expect(200);
+    expect(userMsgs(sent.at(-1)!)).toContain("203.0.113.9");                     // the administrator's choice is honoured
+  });
+
+  it("the one-time migration makes only the never-chosen workspaces 'unchosen'; a choice is kept; it runs once", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const sql = readFileSync(join(process.cwd(), "src/db/schema.sql"), "utf8");
+    const block = /DO \$\$\s*BEGIN\s*IF EXISTS \(SELECT 1 FROM information_schema\.columns[\s\S]*?ai_data_mode[\s\S]*?END \$\$;/.exec(sql)![0];
+    // The database as it was before: NOT NULL with a default of 'standard'.
+    await query("UPDATE tenants SET ai_data_mode = 'standard' WHERE ai_data_mode IS NULL");
+    await query("ALTER TABLE tenants ALTER COLUMN ai_data_mode SET DEFAULT 'standard'");
+    await query("ALTER TABLE tenants ALTER COLUMN ai_data_mode SET NOT NULL");
+    const mk = async (enabled: boolean | null, mode: string) => {
+      const id = randomUUID();
+      await query("INSERT INTO tenants (id, name, ai_enabled, ai_data_mode) VALUES ($1, 'm', $2, $3)", [id, enabled, mode]);
+      return id;
+    };
+    const never = await mk(null, "standard"), optedIn = await mk(true, "standard"), strict = await mk(null, "strict");
+    await query(block);
+    const mode = async (id: string) => (await query("SELECT ai_data_mode FROM tenants WHERE id = $1", [id])).rows[0].ai_data_mode;
+    expect(await mode(never)).toBeNull();
+    expect(await mode(optedIn)).toBe("standard");
+    expect(await mode(strict)).toBe("strict");
+    // A second run (every boot) changes nothing: a later explicit 'standard' is not undone.
+    await query("UPDATE tenants SET ai_data_mode = 'standard' WHERE id = $1", [never]);
+    await query(block);
+    expect(await mode(never)).toBe("standard");
+  });
+});
+
+describe("F-12: references the model invents are marked, never passed off as facts", () => {
+  it("an address, CVE or technique not in the alert is marked in place; ones from the alert are left alone", async () => {
+    await alert("SEC-H1");
+    reply = () => ok("Source 198.51.100.7 hit web-01 (T1110, sub-technique T1110.001). Also block 203.0.113.9 and patch CVE-2024-12345 (T1059). Version 1.2.3 is fine.");
+    const r = await explain(analyst, "SEC-H1").expect(200);
+    const text: string = r.body.ai_explanation;
+    expect(text).toContain("198.51.100.7 hit");                                 // in the alert: unchanged
+    expect(text).toContain("T1110, sub-technique T1110.001)");                 // parent in the alert: unchanged
+    expect(text).toContain("203.0.113.9 [not in the alert — verify]");
+    expect(text).toContain("CVE-2024-12345 [not in the alert — verify]");
+    expect(text).toContain("T1059 [not in the alert — verify]");
+    expect(text).toContain("Version 1.2.3 is fine");                           // not an address
+    expect(text).not.toMatch(/198\.51\.100\.7 \[not in/);
+  });
+
+  it("copilot: references from the question or the listed alerts count as evidence; others are marked", async () => {
+    await alert("SEC-H2", { source_ip: "192.0.2.44" });
+    reply = () => ok("192.0.2.44 is the attacker; 10.9.8.7 is its relay.");
+    const r = await copilot(analyst, "Who is attacking from 192.0.2.44?").expect(200);
+    const answer = JSON.stringify(r.body);
+    expect(answer).toContain("192.0.2.44 is the attacker");
+    expect(answer).toContain("10.9.8.7 [not in the alert — verify]");
   });
 });

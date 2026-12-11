@@ -3,8 +3,8 @@ import type { HumanRole, RiskLevel } from "./types.js";
 /**
  * Everything a machine identity can ever be granted, with its risk tier:
  *
- *   0  read inside Legion's reach
- *   1  annotate, or read through something that reaches outside Legion
+ *   0  read inside Argust's reach
+ *   1  annotate, or read through something that reaches outside Argust
  *      (a URL fetched by a browser or HTTP tool can itself carry data out)
  *   2  change state or act on the world — sending, pushing, running
  *
@@ -20,9 +20,9 @@ export const PERMISSION_TIERS = {
   "vulnerabilities:read": 0,
   // Payment checks (held and allowed payments). Never an account number.
   "payments:read": 0,
-  // Tier 1: a threat-intelligence provider may itself reach outside Legion.
+  // Tier 1: a threat-intelligence provider may itself reach outside Argust.
   "intel:read": 1,
-  // Tier 1: runs synthetic attacks against Legion's own in-process defences.
+  // Tier 1: runs synthetic attacks against Argust's own in-process defences.
   "security:self_test": 1,
   "alerts:comment": 1,
   "alerts:update_status": 2,
@@ -65,6 +65,17 @@ const ROLE_CEILING: Record<HumanRole, ReadonlySet<Permission>> = {
 
 export function roleAllows(role: HumanRole, permission: Permission): boolean {
   return ROLE_CEILING[role]?.has(permission) ?? false;
+}
+
+/**
+ * What a person may hand to an agent through a delegation ("act on my behalf").
+ * Tier 2 (write / execute: shell, cloud, database writes, closing alerts) can be
+ * delegated by an administrator only: a compromised analyst account must not be
+ * enough to arm an agent (assessment EP-4). Analysts keep tier 0–1, and still
+ * own and use agents an administrator configured.
+ */
+export function roleCanDelegate(role: HumanRole, permission: Permission): boolean {
+  return roleAllows(role, permission) && (PERMISSION_TIERS[permission] < 2 || role === "admin");
 }
 
 export function exceedsRole(role: HumanRole, permissions: readonly Permission[]): Permission[] {

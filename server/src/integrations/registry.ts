@@ -7,10 +7,44 @@
  * (types.ts), one register() call, and its manifest — no change to routes,
  * storage, the worker, notifications or tenant isolation.
  */
-import type { Adapter, IntegrationManifest, PullAdapter, PushAdapter } from "./types.js";
+import type { Adapter, IntegrationManifest, IntelAdapter, OutboundAdapter, PullAdapter, PushAdapter } from "./types.js";
+import { azureAdapter } from "./azure.js";
+import { gcpAdapter } from "./gcp.js";
+import { oktaAdapter } from "./okta.js";
+import { pagerdutyAdapter } from "./pagerduty.js";
+import { teamsAdapter } from "./teams.js";
+import { githubAdapter } from "./github.js";
+import { guarddutyAdapter } from "./guardduty.js";
+import { jiraAdapter } from "./jira.js";
+import { m365Adapter } from "./m365.js";
+import { slackAdapter } from "./slack.js";
+import { cefAdapter } from "./cef.js";
+import { genericWebhookAdapter } from "./generic.js";
 import { wazuhAdapter } from "./wazuh.js";
+import { crowdstrikeAdapter } from "./crowdstrike.js";
+import { sentineloneAdapter } from "./sentinelone.js";
+import { msentinelAdapter } from "./msentinel.js";
+import { securityhubAdapter } from "./securityhub.js";
+import { elasticAdapter } from "./elastic.js";
+import { splunkAdapter } from "./splunk.js";
+import { cloudflareAdapter } from "./cloudflare.js";
+import { gworkspaceAdapter } from "./gworkspace.js";
+import { servicenowAdapter } from "./servicenow.js";
+import { opsgenieAdapter } from "./opsgenie.js";
+import { virustotalAdapter } from "./virustotal.js";
+import { mispAdapter } from "./misp.js";
+import { openctiAdapter } from "./opencti.js";
+import { abuseipdbAdapter } from "./abuseipdb.js";
+import { entraAdapter } from "./entra.js";
+import { cortexAdapter } from "./cortex.js";
+import { tenableAdapter } from "./tenable.js";
+import { qualysAdapter } from "./qualys.js";
+import { fortigateAdapter } from "./fortigate.js";
+import { RESPONSE_ADAPTERS, type ResponseAdapter } from "./response.js";
 
 const adapters = new Map<string, Adapter>();
+const BUILT_IN = new Set(["wazuh", "generic_webhook", "cef", "slack", "jira", "m365", "guardduty", "azure", "gcp", "okta", "pagerduty", "teams", "github",
+  "crowdstrike", "sentinelone", "msentinel", "securityhub", "elastic", "splunk", "cloudflare", "gworkspace", "servicenow", "opsgenie", "virustotal", "misp", "opencti", "crowdstrike_response", "okta_response", "entra_response", "abuseipdb", "entra_id", "cortex_xdr", "tenable", "qualys", "fortigate", "sentinelone_response", "defender_response", "cortex_response", "cloudflare_response"]);
 
 export function register(adapter: Adapter): void {
   if (!/^[a-z][a-z0-9_]{1,40}$/.test(adapter.manifest.kind)) throw new Error(`invalid integration kind: ${adapter.manifest.kind}`);
@@ -18,7 +52,7 @@ export function register(adapter: Adapter): void {
 }
 /** Test hook: remove an adapter registered by a test. */
 export function unregister(kind: string): void {
-  if (kind !== "wazuh") adapters.delete(kind);
+  if (!BUILT_IN.has(kind)) adapters.delete(kind);
 }
 
 export function pushAdapter(kind: string): PushAdapter | null {
@@ -30,7 +64,65 @@ export function pullAdapter(kind: string): PullAdapter | null {
   return a && a.manifest.inbound === "pull" ? (a as PullAdapter) : null;
 }
 
+export function outboundAdapter(kind: string): OutboundAdapter | null {
+  const a = adapters.get(kind);
+  return a && a.manifest.inbound === null && "deliver" in a ? (a as OutboundAdapter) : null;
+}
+/** A push adapter that is configured as a connection with its own secret (GitHub: the webhook secret). */
+export function connectedPushAdapter(kind: string): (PushAdapter & { configSchema: import("zod").ZodType<Record<string, unknown>>; secretFields: string[] }) | null {
+  const a = adapters.get(kind) as (PushAdapter & { configSchema?: unknown; secretFields?: unknown }) | undefined;
+  return a && a.manifest.inbound === "push" && a.configSchema && Array.isArray(a.secretFields) ? (a as never) : null;
+}
+/** A connector Argust can act through (isolate a host, suspend an account). Only the action engine uses it. */
+export function responseAdapter(kind: string): ResponseAdapter | null {
+  const a = adapters.get(kind);
+  return a && "respond" in a ? (a as ResponseAdapter) : null;
+}
+export function responseKinds(): string[] { return [...adapters.values()].filter((a) => "respond" in a).map((a) => a.manifest.kind); }
+/** A threat-intelligence source that is asked about indicators. */
+export function intelAdapter(kind: string): IntelAdapter | null {
+  const a = adapters.get(kind);
+  return a && "lookup" in a ? (a as IntelAdapter) : null;
+}
+export function intelKinds(): string[] { return [...adapters.values()].filter((a) => "lookup" in a).map((a) => a.manifest.kind); }
+/** Kinds the poll worker may claim: only real pull adapters. */
+export function pullKinds(): string[] { return [...adapters.values()].filter((a) => a.manifest.inbound === "pull").map((a) => a.manifest.kind); }
+/** Kinds that receive alerts (notify/ticket). */
+export function outboundKinds(): string[] { return [...adapters.values()].filter((a) => "deliver" in a).map((a) => a.manifest.kind); }
+
 register(wazuhAdapter);
+register(genericWebhookAdapter);
+register(cefAdapter);
+register(slackAdapter);
+register(jiraAdapter);
+register(m365Adapter);
+register(guarddutyAdapter);
+register(githubAdapter);
+register(teamsAdapter);
+register(pagerdutyAdapter);
+register(oktaAdapter);
+register(gcpAdapter);
+register(azureAdapter);
+register(crowdstrikeAdapter);
+register(sentineloneAdapter);
+register(msentinelAdapter);
+register(securityhubAdapter);
+register(elasticAdapter);
+register(splunkAdapter);
+register(cloudflareAdapter);
+register(gworkspaceAdapter);
+register(servicenowAdapter);
+register(opsgenieAdapter);
+register(virustotalAdapter);
+register(mispAdapter);
+register(openctiAdapter);
+register(abuseipdbAdapter);
+register(entraAdapter);
+register(cortexAdapter);
+register(tenableAdapter);
+register(qualysAdapter);
+register(fortigateAdapter);
+for (const a of RESPONSE_ADAPTERS) register(a);
 
 /**
  * The roadmap, as contracts. Each is the adapter type it will be, the data it
@@ -39,49 +131,13 @@ register(wazuhAdapter);
  */
 const PLANNED: IntegrationManifest[] = [
   {
-    kind: "aws", displayName: "AWS", vendor: "Amazon Web Services", status: "planned", plane: "data", inbound: "pull", outbound: [],
-    egressHosts: ["securityhub.*.amazonaws.com", "sts.amazonaws.com"],
-    summary: "Security Hub findings (GuardDuty, Inspector, Macie, Config) in ASFF, polled by UpdatedAt cursor per region.",
-    auth: "Cross-account IAM role assumed with an external id (no long-lived keys stored).",
-  },
-  {
-    kind: "azure", displayName: "Microsoft Azure", vendor: "Microsoft", status: "planned", plane: "data", inbound: "pull", outbound: [],
-    egressHosts: ["management.azure.com", "login.microsoftonline.com"],
-    summary: "Microsoft Defender for Cloud alerts per subscription, polled by timeGeneratedUtc.",
-    auth: "Entra ID app registration (client credentials), read-only Security Reader role.",
-  },
-  {
-    kind: "gcp", displayName: "Google Cloud", vendor: "Google", status: "planned", plane: "data", inbound: "pull", outbound: [],
-    egressHosts: ["securitycenter.googleapis.com", "oauth2.googleapis.com"],
-    summary: "Security Command Center findings per organisation, polled by eventTime.",
-    auth: "Service account with Security Center Findings Viewer (workload identity federation preferred).",
-  },
-  {
-    kind: "github", displayName: "GitHub", vendor: "GitHub", status: "planned", plane: "data", inbound: "push", outbound: [],
-    egressHosts: ["api.github.com"],
-    summary: "Secret scanning, code scanning and Dependabot alerts from an organisation webhook.",
-    auth: "GitHub App; webhook deliveries verified with X-Hub-Signature-256 (HMAC-SHA256 of the raw body).",
-  },
-  {
-    kind: "m365", displayName: "Microsoft 365", vendor: "Microsoft", status: "planned", plane: "data", inbound: "pull", outbound: [],
-    egressHosts: ["graph.microsoft.com", "login.microsoftonline.com"],
-    summary: "Microsoft Graph security alerts_v2 (Defender XDR, Entra ID Protection, Purview), polled by lastUpdateDateTime.",
-    auth: "Entra ID app registration with SecurityAlert.Read.All (application permission).",
-  },
-  {
-    kind: "slack", displayName: "Slack", vendor: "Salesforce", status: "planned", plane: "tool", inbound: null, outbound: ["notify"],
-    egressHosts: ["slack.com"],
-    summary: "Alert notifications to a channel, delivered through the notification outbox like email (retries, dead letters).",
-    auth: "Slack app bot token (chat:write), sealed per connection.",
-  },
-  {
     kind: "mcp", displayName: "MCP servers", vendor: "Model Context Protocol", status: "available", plane: "tool", inbound: null, outbound: ["respond"],
     egressHosts: [],
     summary: "Tools AI agents may call, each pinned by definition hash, scanned for tool poisoning and authorized per call by the agent firewall.",
     auth: "Configured in the firewall policy (mcp.servers); tool servers verify single-use tickets.",
   },
   {
-    kind: "a2a", displayName: "Agent-to-agent", vendor: "Legion", status: "available", plane: "tool", inbound: null, outbound: ["respond"],
+    kind: "a2a", displayName: "Agent-to-agent", vendor: "Argust", status: "available", plane: "tool", inbound: null, outbound: ["respond"],
     egressHosts: [],
     summary: "Requests between a workspace's agents, relayed and bounded by the agent firewall with the authority carried down the chain.",
     auth: "Agent identities and short-lived tokens; allowlisted agent pairs in the firewall policy.",

@@ -31,8 +31,8 @@ describe("secrets are removed from anything that leaves", () => {
     ["OpenRouter key", "OPENROUTER=sk-or-v1-0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef"],
     ["GitHub token", "ghp_0123456789abcdefghijklmnopqrstuvwxyz01", "ghp_0123456789abcdefghijklmnopqrstuvwxyz01"],
     ["Slack token", "xoxb-1234567890-abcdefghij", "xoxb-1234567890-abcdefghij"],
-    ["Legion webhook secret", "whs_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg"],
-    ["Legion agent credential", `lga_${"a".repeat(32)}_${"B".repeat(43)}`, "B".repeat(43)],
+    ["Argust webhook secret", "whs_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg"],
+    ["Argust agent credential", `lga_${"a".repeat(32)}_${"B".repeat(43)}`, "B".repeat(43)],
     ["a password written in words", "the password is hunter2, apparently", "hunter2"],
     ["command-line flag", "mysql --password hunter2 -u root", "hunter2"],
     ["flag with =", "curl --token=abc123def456 https://x", "abc123def456"],
@@ -70,6 +70,22 @@ describe("secrets are removed from anything that leaves", () => {
 
   it("the marker names the kind of secret, never its value", () => {
     expect(redactSecrets(`k ${AWS}`).text).toBe("k [REDACTED:aws_access_key]");
+  });
+});
+
+describe("payment data never reaches the model, in any data mode", () => {
+  it("removes check-digit-valid card numbers and IBANs, with or without separators", () => {
+    const text = "refund to card 4111 1111 1111 1111 and 5500-0000-0000-0004; wire to DE89 3704 0044 0532 0130 00 or GB82WEST12345698765432";
+    const r = redactSecrets(text);
+    expect(r.text).not.toMatch(/4111|5500|DE89|GB82/);
+    expect(r.text.match(/\[REDACTED:card_number\]/g)).toHaveLength(2);
+    expect(r.text.match(/\[REDACTED:iban\]/g)).toHaveLength(2);
+    expect(r.count).toBe(4);
+  });
+
+  it("leaves ordinary long numbers the analyst needs: ids, counts, timestamps, numbers that fail the check digit", () => {
+    const text = "event 1730851200123 port 4433 bytes 1234567890123456 hash d41d8cd98f00b204e9800998ecf8427e IBAN-like DE00 0000 0000 0000 0000 00";
+    expect(redactSecrets(text).text).toBe(text);
   });
 });
 
