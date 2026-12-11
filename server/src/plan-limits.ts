@@ -50,7 +50,7 @@ export function classifyPrices(priceIds: readonly string[]): { plan: PlanId | nu
   return { plan, addons: [...new Set(addons)], unknown, legacy };
 }
 
-/** Every price id Legion offers: the checkout may only grant access for these (audit P1-4). */
+/** Every price id Argust offers: the checkout may only grant access for these (audit P1-4). */
 export function offeredPriceIds(): Set<string> {
   return new Set([...Object.values(config.paddlePriceIds), ...Object.values(config.paddlePlanPrices), ...Object.values(config.paddleAddonPrices)]);
 }
@@ -71,10 +71,10 @@ export async function resolvePlan(tenantId: string): Promise<ResolvedPlan> {
 
 // --- usage --------------------------------------------------------------------
 
-/** Machines seen in the last 30 days: the workspace's endpoint count. */
+/** Machines seen in the last 30 days: the workspace's endpoint count. A user account is an asset, not a machine. */
 export async function endpointUsage(tenantId: string): Promise<number> {
   const r = await queryOne<{ n: number }>(
-    "SELECT count(*)::int AS n FROM assets WHERE tenant_id = $1 AND last_seen > now() - interval '30 days'", [tenantId]);
+    "SELECT count(*)::int AS n FROM assets WHERE tenant_id = $1 AND kind <> 'user' AND last_seen > now() - interval '30 days'", [tenantId]);
   return r?.n ?? 0;
 }
 
@@ -123,7 +123,7 @@ export function planFor(feature: Feature): PlanId {
 
 const FEATURE_LABEL: Record<Feature, string> = {
   agentSecurity: "AI Agent Security",
-  aiAgents: "The five Legion agents",
+  aiAgents: "The five Argust agents",
   paymentCheck: "Payment fraud check",
   copilot: "The Copilot assistant",
   ipBlocking: "Blocking attacker addresses",

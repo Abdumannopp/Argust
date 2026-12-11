@@ -1,7 +1,7 @@
 /**
  * Syslog / CEF — a push integration for text logs.
  *
- * Legion does not listen on a syslog port (UDP/514 or TCP/6514 would be an
+ * Argust does not listen on a syslog port (UDP/514 or TCP/6514 would be an
  * unauthenticated network surface). Instead a collector the customer already
  * runs (rsyslog omhttp, Vector, Fluent Bit, Logstash, syslog-ng http()) POSTs the
  * lines — one event per line, text/plain — to POST /security-events/webhook/cef,
@@ -59,8 +59,13 @@ function fromCef(line: string, at: number): Finding | null {
   if (!h) return null;
   const [, deviceVendor, deviceProduct, , signature, name, sevRaw, ext = ""] = h;
   const x = parseExtension(ext);
-  const title = cleanText(name, 300) || cleanText(signature, 300);
-  if (!title) return null;
+  // Fortinet FortiGate (FortiOS CEF): the header name is the log type ("utm:ips signature"); what was actually
+  // found is in the FTNTFGT… keys, so it goes into the title where a person and the correlation can see it.
+  const fortinet = /^fortinet$/i.test(deviceVendor ?? "");
+  const found = fortinet ? cleanText(x.FTNTFGTattack || x.FTNTFGTvirus || x.FTNTFGTapp || x.FTNTFGTcatdesc, 160) : "";
+  const baseTitle = cleanText(name, 300) || cleanText(signature, 300);
+  if (!baseTitle) return null;
+  const title = found && !baseTitle.includes(found) ? cleanText(`FortiGate ${baseTitle}: ${found}`, 300) : baseTitle;
   const host = cleanText(x.dhost || x.dvchost || x.shost || x.dst, 255);
   const parts = [x.msg, x.act ? `action=${x.act}` : "", x.outcome ? `outcome=${x.outcome}` : "", x.suser ? `user=${x.suser}` : "", x.duser ? `target user=${x.duser}` : "", x.request ? `request=${x.request}` : ""].filter(Boolean);
   const summary = cleanText(`${deviceVendor} ${deviceProduct}: ${parts.join("; ") || title}`, 4000);
@@ -107,7 +112,7 @@ export const cefAdapter: PushAdapter = {
   manifest: {
     kind: "cef", displayName: "Syslog / CEF", vendor: "Any (ArcSight CEF, rsyslog, syslog-ng, Vector, Fluent Bit, Logstash)", status: "available", plane: "data",
     inbound: "push", outbound: [], egressHosts: [],
-    summary: "CEF events and error-level syslog lines forwarded over HTTPS by a collector you run; one event per line, up to 200 per request. Legion opens no syslog port.",
+    summary: "CEF events and error-level syslog lines forwarded over HTTPS by a collector you run; one event per line, up to 200 per request. Argust opens no syslog port.",
     auth: "Per-credential HMAC-SHA256 over timestamp, nonce and raw body (Settings → Sensor credentials); replay-protected. POST /security-events/webhook/cef with Content-Type text/plain.",
   },
   normalize(body: unknown): NormalizeResult {
