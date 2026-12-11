@@ -1,6 +1,6 @@
 /**
  * Response connectors: the systems Argust can ACT in — isolate a host through the EDR, suspend an account in the
- * identity provider. This is the only place an adapter changes something in a customer's environment.
+ * identity provider, turn on Cloudflare's Under Attack mode during a flood. This is the only place an adapter changes something in a customer's environment.
  *
  * What keeps that safe:
  *  - A response connection is a SEPARATE connection with its own credential (kind "…_response"). The read-only
@@ -21,7 +21,7 @@ import { graphToken } from "./entra.js";
 import { cortexHeaders } from "./cortex.js";
 import type { ConnectionContext, IntegrationManifest } from "./types.js";
 
-export const RESPONSE_ACTIONS = ["host.isolate", "host.release", "account.disable", "account.enable"] as const;
+export const RESPONSE_ACTIONS = ["host.isolate", "host.release", "account.disable", "account.enable", "edge.under_attack", "edge.normal"] as const;
 export type ResponseAction = (typeof RESPONSE_ACTIONS)[number];
 
 /** The connector looked and declined: nothing was done (no such device, protected target, ambiguous match). */
@@ -300,6 +300,55 @@ export const cortexResponseAdapter: ResponseAdapter = {
   },
 };
 
-export const RESPONSE_ADAPTERS: readonly ResponseAdapter[] = [crowdstrikeResponseAdapter, sentineloneResponseAdapter, defenderResponseAdapter, cortexResponseAdapter, oktaResponseAdapter, entraResponseAdapter];
+// --- Cloudflare: Under Attack mode during a flood (DDoS) ----------------------------
+
+/** Zone security levels Cloudflare accepts; "under_attack" is what edge.under_attack sets, the rest are what edge.normal can return to. */
+export const CLOUDFLARE_NORMAL_LEVELS = ["essentially_off", "low", "medium", "high"] as const;
+const ZONE_ID = /^[a-f0-9]{32}$/;
+
+/**
+ * Sets the zone's security level: "under_attack" (every visitor gets a short browser check before reaching the site,
+ * which stops most automated floods) and back to the level the administrator chose for normal times. Nothing else in
+ * the zone is touched. The change takes effect at Cloudflare's edge, in front of the site — it is the step that can
+ * actually stop a large HTTP flood, which neither the server nor Argust can absorb. It does not switch itself off:
+ * edge.normal (an administrator, or an approved proposal) does.
+ */
+export const cloudflareResponseAdapter: ResponseAdapter = {
+  manifest: {
+    kind: "cloudflare_response", displayName: "Cloudflare — response", vendor: "Cloudflare", status: "available", plane: "tool", inbound: null, outbound: ["respond"],
+    egressHosts: ["api.cloudflare.com"],
+    summary: "Turns Cloudflare's Under Attack mode on for one zone during a flood (DDoS), and back to the normal security level. Only an administrator's own request or an action people approved; never automatic.",
+    auth: "A separate API token with the single permission Zone · Zone Settings · Edit on that zone, sealed per connection (not the read-only Analytics token).",
+  },
+  configSchema: z.strictObject({
+    zone_id: z.string().trim().toLowerCase().regex(ZONE_ID, "Cloudflare zone id (32 hex characters)"),
+    normal_level: z.enum(CLOUDFLARE_NORMAL_LEVELS).default("medium"),
+  }),
+  secretFields: ["api_token"],
+  actions: ["edge.under_attack", "edge.normal"],
+  async respond(conn, action, _target, signal) {
+    if (action !== "edge.under_attack" && action !== "edge.normal") throw new ResponseRefused("Cloudflare cannot do that");
+    const zone = String(conn.config.zone_id ?? "");
+    if (!ZONE_ID.test(zone)) throw new ResponseRefused("The connection has no valid Cloudflare zone id");
+    const normal = (CLOUDFLARE_NORMAL_LEVELS as readonly string[]).includes(String(conn.config.normal_level)) ? String(conn.config.normal_level) : "medium";
+    const value = action === "edge.under_attack" ? "under_attack" : normal;
+    const res = await adapterFetch(cloudflareResponseAdapter.manifest, `https://api.cloudflare.com/client/v4/zones/${zone}/settings/security_level`, {
+      method: "PATCH", signal, timeoutMs: 20_000, maxBytes: 64 * 1024,
+      headers: { authorization: `Bearer ${conn.secrets.api_token ?? ""}`, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (res.status === 401 || res.status === 403) throw new Error(`Cloudflare refused the change (${res.status}); the token needs Zone · Zone Settings · Edit on this zone`);
+    if (res.status !== 200) throw new Error(`Cloudflare answered ${res.status} (security level)`);
+    let confirmed = false;
+    try {
+      const body = JSON.parse(res.body) as { success?: unknown; result?: { value?: unknown } };
+      confirmed = body.success === true && body.result?.value === value;
+    } catch { throw new Error("Cloudflare returned invalid JSON"); }
+    if (!confirmed) throw new Error("Cloudflare did not confirm the new security level");
+    return { did: action === "edge.under_attack" ? "under_attack_on" : "under_attack_off", target: zone, ref: value };
+  },
+};
+
+export const RESPONSE_ADAPTERS: readonly ResponseAdapter[] = [crowdstrikeResponseAdapter, sentineloneResponseAdapter, defenderResponseAdapter, cortexResponseAdapter, oktaResponseAdapter, entraResponseAdapter, cloudflareResponseAdapter];
 /** The EDR response connections a host action can name with "via" (policy/catalog.ts keeps the same list). */
 export const HOST_RESPONSE_KINDS = ["crowdstrike_response", "sentinelone_response", "defender_response", "cortex_response"] as const;

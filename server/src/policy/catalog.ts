@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { Agent } from "../types.js";
 import type { RiskClass } from "./types.js";
 
-export const CATALOG_VERSION = "2026-11-15.1";
+export const CATALOG_VERSION = "2026-12-11.1";
 
 const noControl = (s: string) => !/[\u0000-\u001f\u007f]/.test(s);
 const text = (max: number) => z.string().trim().min(1).max(max).refine(noControl, "Text must not contain control characters");
@@ -93,6 +93,19 @@ const entries: CatalogEntry[] = [
     summary: "Restore a user account that was disabled in a connected identity system",
     input: z.strictObject({ account: text(200), system: z.enum(["entra", "okta", "google"]), reason }), targetOf: (i) => `${String(i.system)}:${String(i.account)}`,
   },
+  // During a flood (DDoS): Cloudflare's Under Attack mode, through a Cloudflare response connection. Reversible and
+  // it cuts nobody off (visitors get a short browser check), so an administrator's own request runs at once; a
+  // machine's proposal waits for a person, and it can never be pre-authorised (RESPONSE_LIVE_ACTION_IDS).
+  {
+    id: "edge.under_attack", class: "R3", effect: "write", agents: ["Vanguard"], reversible: true,
+    summary: "Turn on Cloudflare's Under Attack mode for the site during a flood (DDoS)",
+    input: z.strictObject({ reason }), targetOf: () => "cloudflare zone",
+  },
+  {
+    id: "edge.normal", class: "R3", effect: "write", agents: ["Vanguard"], reversible: true,
+    summary: "Turn Cloudflare's Under Attack mode off again (back to the normal security level)",
+    input: z.strictObject({ reason }), targetOf: () => "cloudflare zone",
+  },
   {
     id: "host.release", class: "R3", effect: "write", agents: ["Vanguard"], reversible: true,
     summary: "Release a host from network isolation through an EDR",
@@ -115,7 +128,7 @@ export const LIVE_ACTION_IDS: readonly string[] = ["ip.block", "notify.admins"];
  * and only an administrator can start one by hand. They are not in the database's list of actions a workspace may
  * let Argust take on its own, and policy/evaluate.ts never treats them as authorised by a protection setting.
  */
-export const RESPONSE_LIVE_ACTION_IDS: readonly string[] = ["host.isolate", "host.release", "account.disable", "account.enable"];
+export const RESPONSE_LIVE_ACTION_IDS: readonly string[] = ["host.isolate", "host.release", "account.disable", "account.enable", "edge.under_attack", "edge.normal"];
 /** Everything Argust has an executor for. */
 export const EXECUTABLE_ACTION_IDS: readonly string[] = [...LIVE_ACTION_IDS, ...RESPONSE_LIVE_ACTION_IDS];
 

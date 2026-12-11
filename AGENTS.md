@@ -9,7 +9,7 @@ In the dashboard you see them on the **Argust team** page.
 | **Hunter** (hunts) | Connects separate events into one attack, looks for data theft | `attack_investigation`, `threat_intelligence`, `data_exfiltration_hunt` |
 | **Guardian** (protects) | Finds what is open to attack before anyone attacks it, tests Argust's own defences | `vulnerability_analysis`, `ai_security_red_team`, `exposure_review`, `threat_coverage`, `secret_exposure_check` |
 | **Oracle** (explains) | Explains an alert in plain words and says what to look at first | `alert_analysis`, `security_reporting`, `triage_priority`, `response_sla_review` |
-| **Vanguard** (prepares the response) | Prepares the next step with its evidence; **a person approves it** | `incident_response`, `containment_candidates`, `payment_fraud_review` |
+| **Vanguard** (prepares the response) | Prepares the next step with its evidence; **a person approves it** | `incident_response`, `containment_candidates`, `payment_fraud_review`, `ddos_defense` |
 
 ## Detection skills
 
@@ -21,6 +21,7 @@ In the dashboard you see them on the **Argust team** page.
 | `threat_coverage` (Guardian) | For the seven most dangerous attack types: what Argust detected, what it is watching, and where it is blind because data never arrives ([THREATS.md](THREATS.md)) |
 | `triage_priority` (Oracle) | Orders open alerts into now / today / this week, each score with its reasons |
 | `containment_candidates` (Vanguard) | Attacker addresses worth blocking, with evidence. Private addresses go into a "cannot block" list. Warns when an attack comes from many addresses and blocking will not help |
+| `ddos_defense` (Vanguard) | Finds floods (DDoS) per target: many public addresses converging on one site or server, a jump against the previous 24 hours, and sensors (Cloudflare, firewall, web server) reporting a flood or a rate limit. Says what stops it at the edge: Cloudflare's **Under Attack mode** (an administrator turns it on from Dashboard → Defense with a Cloudflare response connection, see [INTEGRATIONS.md](INTEGRATIONS.md) "Response"), a rate-limiting rule, or blocking a few addresses when only a few attack. Warns when no edge data arrives |
 
 `threat_intelligence` (Hunter) answers from the threat-intelligence sources your workspace has connected
 (VirusTotal, AbuseIPDB, MISP, OpenCTI — see [INTEGRATIONS.md](INTEGRATIONS.md)). With none connected it says so and
@@ -93,6 +94,12 @@ Authorization: Bearer <the agent's short-lived token>
   or database access events (Wazuh syscheck, audit, database audit) are not
   connected, it says "0", not "safe". It recognises sensitive data by name
   (customers, payroll, backup…); data stored under an ordinary name is not seen.
+- **`ddos_defense` cannot absorb a flood.** Argust is not in the path of the
+  traffic. A flood large enough to fill the network link is stopped only at the
+  edge (Cloudflare, the hosting provider's DDoS protection). Without Cloudflare,
+  firewall or web-server events reaching Argust it is blind to network floods
+  (SYN/UDP) and says so. Request counts come from the alerts' own text. Under
+  Attack mode stays on until an administrator turns it off.
 - **`secret_exposure_check` finds only familiar formats.** A home-made secret or
   an unusual format is missed; guesses based on words like "password=" can be
   wrong. It cannot tell whether a secret is still valid.
