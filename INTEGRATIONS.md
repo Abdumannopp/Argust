@@ -373,7 +373,7 @@ campaign rules in WAZUH.md look at techniques and timing). Argust's own alerts d
 
 ## Response: acting in your systems (people approve first)
 
-Six **response connections** let Argust change something in your environment. They are separate from the
+Seven **response connections** let Argust change something in your environment. They are separate from the
 read-only connections, with their own credential:
 
 | Kind | What it can do | What you create | Hosts |
@@ -384,6 +384,7 @@ read-only connections, with their own credential:
 | `cortex_response` | isolate an endpoint (Cortex XDR) and release it | a separate API key whose role may only view endpoints and isolate/unisolate them | your Cortex API host |
 | `okta_response` | suspend a user account and restore it (nothing is deleted) | a separate API token of an administrator whose role may only suspend users | your Okta domain |
 | `entra_response` | block sign-in for a user account and allow it again (nothing is deleted) | a separate app registration with **User.EnableDisableAccount.All** only | Microsoft Graph |
+| `cloudflare_response` | during a flood (DDoS): turn **Under Attack mode** on for one zone, and back to the normal security level you chose | a separate API token with **Zone · Zone Settings · Edit** on that zone only (not the read-only Analytics token) | `api.cloudflare.com` |
 
 How one action happens:
 
@@ -401,8 +402,23 @@ Rules that cannot be changed:
 - No connection, more than one possible connection, no such device, two devices with the name, or a protected
   target: nothing is done, and the request ends "not done" with the reason.
 - An action whose outcome is unknown (the worker stopped while doing it) is not retried; the administrators are told.
-- Every action has its opposite (`host.release`, `account.enable`). An administrator's own request to undo runs at
+- Every action has its opposite (`host.release`, `account.enable`, `edge.normal`). An administrator's own request to undo runs at
   once; a machine's still waits for approval.
+
+### Cloudflare Under Attack mode (DDoS)
+
+- `edge.under_attack` and `edge.normal` are **R3**, not critical: they are reversible and cut nobody off (visitors get a
+  short browser check). An administrator's own request (Dashboard → **Defense** → *Flood (DDoS): Cloudflare Under
+  Attack mode*) runs at once; a proposal from the Vanguard agent waits for one administrator's approval. Like every
+  response action they can **never** be pre-authorised, and only with protection turned on.
+- Only the zone of the workspace's own `cloudflare_response` connection is changed, and only its security level. The
+  request carries no zone: nothing in it can point Argust elsewhere.
+- The `ddos_defense` skill (Vanguard, AGENTS.md) says when it fits; it never acts.
+- It does **not** switch itself off: turn it off from the same card (it goes back to *Security level in normal
+  times*). The card shows the state as far as Argust's own record goes.
+- Under Attack mode stops most HTTP floods at Cloudflare's edge. A flood aimed at the server's address directly (the
+  origin is not hidden behind Cloudflare) or one that fills the hosting provider's network still needs the provider's
+  DDoS protection; see DEPLOY-ONLINE.md §12 for closing the origin.
 
 Honest limits:
 
@@ -416,7 +432,8 @@ Honest limits:
 - Hosts are matched by exact name. Defender for Endpoint matches the full DNS name (`laptop-7.corp.example.com`),
   so an alert that carries only the short name will find no device there.
 - Firewall: blocking an address is the existing blocklist, enforced by your Wazuh manager (WAZUH.md). Argust does not
-  push rules to Cloudflare or to a network firewall.
+  push firewall or rate-limiting rules to Cloudflare or to a network firewall; at Cloudflare it changes only the zone's
+  security level (Under Attack mode).
 - Undo: Dashboard → **Defense** → *Isolated hosts and suspended accounts* lists what Argust did and has not
   undone, with **Release** / **Restore** (administrators; it runs at once and is recorded). The list is Argust's own
   record: something isolated or released in the vendor's console is not known to it.
@@ -426,4 +443,4 @@ Honest limits:
 
 ## What Argust can DO in these systems today
 
-Everything above **reads, notifies or opens tickets**, except the two response connections described in "Response: acting in your systems". What Argust can really do: (a) block a public address (enforced by the Wazuh manager's active response) and (b) e-mail administrators — both can be allowed to run on their own, opt-in per workspace ([PROTECTION.md](PROTECTION.md)); (c) isolate or release a host through CrowdStrike, SentinelOne, Defender for Endpoint or Cortex XDR and (d) suspend or restore an Okta or Entra ID account — only after people approve each one. Disabling a Google account, changing a Cloudflare or FortiGate rule and similar actions are **simulation only**: they are not built.
+Everything above **reads, notifies or opens tickets**, except the response connections described in "Response: acting in your systems". What Argust can really do: (a) block a public address (enforced by the Wazuh manager's active response) and (b) e-mail administrators — both can be allowed to run on their own, opt-in per workspace ([PROTECTION.md](PROTECTION.md)); (c) isolate or release a host through CrowdStrike, SentinelOne, Defender for Endpoint or Cortex XDR and (d) suspend or restore an Okta or Entra ID account — only after people approve each one. Disabling a Google account, changing a Cloudflare or FortiGate rule and similar actions are **simulation only**: they are not built.

@@ -43,6 +43,7 @@ export const team = defineMessages({
       triage_priority: "Orders the open alerts: what needs attention now, today, this week — and why.",
       incident_response: "Builds a response plan: containment, investigation and recovery steps.",
       containment_candidates: "Lists the attacking addresses worth blocking, and the ones that must not be blocked.",
+      ddos_defense: "Spots floods (DDoS) against your site or servers and says what stops them at the edge: Cloudflare's Under Attack mode, a rate limit, or a few blocks.",
       secret_exposure_check: "Finds passwords, keys, card numbers and bank account numbers that ended up in logs. Shows the kind and where, never the value.",
       sensitive_access_watch: "Watches who opens customer records, payroll, contracts, keys and backups, and flags an account that opens too many.",
       response_sla_review: "Measures open alerts against response targets and lists the late ones: your answer to \"how fast do you respond?\".",
