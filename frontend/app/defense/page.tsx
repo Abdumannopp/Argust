@@ -12,6 +12,8 @@ import { Ban, Banknote, Eye, EyeOff, Loader2, Radar, ShieldAlert, ShieldCheck, T
 import Sidebar from "@/components/Sidebar";
 import ErrorNotice from "@/components/ErrorNotice";
 import ProtectionSection from "@/components/ProtectionSection";
+import ResponseUndo from "@/components/ResponseUndo";
+import EdgeResponseCard from "@/components/EdgeResponseCard";
 import {
   ApiError, AttackCampaign, AutoResponseSettings, IpBlock, PaymentCheck, PaymentConsent, ThreatCoverage,
   acknowledgePaymentNotice, blockAddress, getAutoResponse, getPaymentConsent, getBlocks, getCampaigns, getCoverage, getHeldPayments, rejectPayment, releasePayment, getMe, isLoggedIn, unblockAddress, updateAutoResponse,
@@ -21,7 +23,7 @@ import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { formatDateTime, timeAgo } from "@/lib/i18n/format";
 
 const MINUTES = [15, 30, 60, 240, 1440, 10080];
-const card = "bg-surface border border-line rounded-2xl p-5";
+const card = "lg-surface p-5";
 const input = "w-full bg-canvas border border-line rounded-lg px-3 py-2 text-sm text-ink outline-none focus:border-brand-hover";
 
 export default function DefensePage() {
@@ -126,9 +128,9 @@ export default function DefensePage() {
   const changed = draft && settings && (draft.mode !== settings.mode || draft.minutes !== settings.minutes || draft.allowlist !== settings.allowlist);
 
   return (
-    <div className="flex min-h-screen bg-canvas">
+    <div className="flex min-h-screen lg-app-bg">
       <Sidebar />
-      <div className="flex-1 p-4 sm:p-6">
+      <div className="flex-1 min-w-0 p-4 sm:p-6">
         <div className="max-w-5xl mx-auto space-y-5">
           <div>
             <h1 className="legion-title text-ink flex items-center gap-2">
@@ -144,8 +146,10 @@ export default function DefensePage() {
             <div className="flex justify-center py-16"><Loader2 size={18} className="animate-spin text-ink-faint" /></div>
           ) : (
             <>
-              {/* Protection mode: how much Legion may do on its own, chosen by an administrator */}
+              {/* Protection mode: how much Argust may do on its own, chosen by an administrator */}
               <ProtectionSection isAdmin={isAdmin} />
+              <ResponseUndo isAdmin={isAdmin} />
+              <EdgeResponseCard isAdmin={isAdmin} />
 
               {/* Automatic response */}
               <section className={card}>
