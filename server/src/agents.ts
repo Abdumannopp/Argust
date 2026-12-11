@@ -1,5 +1,5 @@
 /**
- * AI agents in Legion: the @legion/agent-identity module, wired to this
+ * AI agents in Argust: the @legion/agent-identity module, wired to this
  * server.
  *
  * What it adds: registered identities for AI agents and service accounts,
@@ -12,6 +12,7 @@
  * What it does not change: human sign-in. People keep the existing cookie
  * session; the module only asks `resolveSessionUser` who is signed in.
  */
+import { lookupIndicators } from "./threat-intel.js";
 import { Router, type Application, type Request } from "express";
 import { z } from "zod";
 import {
@@ -52,7 +53,7 @@ export interface AgentLayerDeps {
 }
 
 /**
- * What Legion can say about an asset's reachability. A public address is
+ * What Argust can say about an asset's reachability. A public address is
  * directly reachable from the internet. A private address says nothing: the
  * asset may sit behind NAT, a load balancer or a port forward, so it stays
  * "unknown" instead of being called internal (which would reassure wrongly).
@@ -61,7 +62,7 @@ export function exposureOf(ip: string | null | undefined): "internet" | "unknown
   return ip && isPublicAddress(ip) ? "internet" : "unknown";
 }
 
-/** A Legion alert in the shape the security skills read. */
+/** A Argust alert in the shape the security skills read. */
 export function toSecurityEvent(a: Alert): SecurityEvent {
   return {
     id: a.id,
@@ -83,8 +84,9 @@ export function toSecurityEvent(a: Alert): SecurityEvent {
 /**
  * The skills' view of this installation's data. Every method receives the
  * tenant from the authenticated agent and queries only that tenant.
- * Threat intelligence is not configured: Legion has no provider, so that
- * skill answers "unknown" and says so.
+ * Threat intelligence comes from the workspace's own connections (VirusTotal,
+ * MISP, OpenCTI — threat-intel.ts); with none, that skill answers "unknown"
+ * and says no provider is configured.
  */
 export function skillData(): SkillDataSource {
   return {
@@ -95,13 +97,21 @@ export function skillData(): SkillDataSource {
     async listAssets(tenantId, q) {
       if (!UUID.test(tenantId)) return [];
       const names = q.names ? new Set(q.names) : null;
+      // Machines only: a user account is in the inventory but is not a host the exposure skills reason about.
       return (await store.listAssets(tenantId))
-        .filter((a) => !names || names.has(a.name))
+        .filter((a) => a.kind !== "user" && (!names || names.has(a.name)))
         .slice(0, q.limit)
         .map((a) => ({
           name: a.name, tenantId: a.tenant_id, ip: a.ip_address, os: a.os, risk: a.risk, online: a.online,
           exposure: exposureOf(a.ip_address), lastSeen: new Date(a.last_seen).toISOString(),
         }));
+    },
+    async lookupIndicators(tenantId, indicators) {
+      if (!UUID.test(tenantId)) return [];
+      const report = await lookupIndicators(tenantId, indicators);
+      if (report.status === "not_configured") throw Object.assign(new Error("no threat-intelligence connection"), { reason: "not_configured" });
+      if (report.status === "unavailable") throw new Error("every threat-intelligence source failed");
+      return report.results.map((r) => ({ indicator: r.indicator, type: r.type, verdict: r.verdict, source: r.source, confidence: r.confidence, lastSeen: r.lastSeen, notes: r.notes }));
     },
     async listPayments(tenantId, q) {
       if (!UUID.test(tenantId)) return [];
@@ -248,7 +258,7 @@ const STOP_ACTIONS: Array<[method: string, path: RegExp]> = [
   ["POST", /^\/agent\/v1\/token\/revoke$/],
 ];
 const READ = new Set(["GET", "HEAD", "OPTIONS"]);
-/** The Legion team's skills; everything else on the agent surface is agent security. */
+/** The Argust team's skills; everything else on the agent surface is agent security. */
 const SKILLS_SURFACE = /^\/skills(\/|$)/;
 
 /**
@@ -286,7 +296,7 @@ export function subscriptionGate(deps: Pick<AgentLayerDeps, "accessState">) {
       const state = await deps.accessState(tenantId);
       if (state === "ok" || (state === "readonly" && READ.has(req.method))) {
         // The plan decides whether this surface is included at all: the five
-        // Legion agents' skills (Professional+), identities/firewall for the
+        // Argust agents' skills (Professional+), identities/firewall for the
         // customer's own agents (AI Agent Security: Professional+, or the add-on).
         // Stopping agents was let through above; nothing a plan removes can strand a running agent.
         const plan = await resolvePlan(tenantId);
@@ -296,10 +306,10 @@ export function subscriptionGate(deps: Pick<AgentLayerDeps, "accessState">) {
       }
       return res.status(402).json({
         detail: state === "readonly"
-          ? "Your subscription payment is past due. Legion is read-only until it is settled."
-          : "This workspace does not have an active Legion subscription.",
+          ? "Your subscription payment is past due. Argust is read-only until it is settled."
+          : "This workspace does not have an active Argust subscription.",
         access_state: state,
-        error: { code: "subscription_inactive", message: "This workspace does not have an active Legion subscription.", access_state: state },
+        error: { code: "subscription_inactive", message: "This workspace does not have an active Argust subscription.", access_state: state },
       });
     } catch (error) {
       next(error);
@@ -337,7 +347,7 @@ function agentAlert(a: Alert) {
 }
 
 /**
- * The agent API over Legion's own data: the same store functions the
+ * The agent API over Argust's own data: the same store functions the
  * dashboard uses, each behind the firewall (permission, tenant, suspension,
  * risk, prompt-injection hold) and the principal audit trail.
  */
@@ -357,7 +367,7 @@ function agentRoutes(identity: Identity, deps: AgentLayerDeps): Router {
   async function allowed(req: Request, res: import("express").Response, write: boolean): Promise<boolean> {
     const state = await deps.accessState(me(req).tenantId);
     if (state === "ok" || (state === "readonly" && !write)) return true;
-    res.status(402).json({ error: { code: "subscription_inactive", message: "This workspace does not have an active Legion subscription.", access_state: state } });
+    res.status(402).json({ error: { code: "subscription_inactive", message: "This workspace does not have an active Argust subscription.", access_state: state } });
     return false;
   }
 
@@ -411,7 +421,7 @@ function agentRoutes(identity: Identity, deps: AgentLayerDeps): Router {
       throw error;
     }
     if (!alert) return res.status(404).json({ error: { code: "not_found", message: "Alert not found." } });
-    // Legion's own audit log, next to the people's changes: who (the agent) and on whose behalf (its owner).
+    // Argust's own audit log, next to the people's changes: who (the agent) and on whose behalf (its owner).
     await store.audit({
       tenant_id: p.tenantId, user_id: null, user_email: null, action: "alert.status_updated", resource_type: "alert",
       resource_id: alert.id, detail: `${body.data.status}${body.data.reason ? `: ${body.data.reason}` : ""} (by ${p.type} ${p.displayName} ${p.id}, owner ${p.ownerUserId})`, ip_address: req.ip || null,

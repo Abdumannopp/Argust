@@ -49,9 +49,9 @@ export interface Alert {
   source_ip: string | null;
   target: string | null;
   mitre_technique: string | null;
-  /** Where the alert came from: "wazuh", an integration kind, or Legion itself ("legion-test", "legion-monitor", …). */
+  /** Where the alert came from: "wazuh", an integration kind, or Argust itself ("legion-test", "legion-monitor", …). */
   source?: string | null;
-  /** When the event happened at its source (the sensor's own timestamp); created_at is when Legion stored it. */
+  /** When the event happened at its source (the sensor's own timestamp); created_at is when Argust stored it. */
   occurred_at?: string | null;
   /** English text of the suggested next steps (kept for API clients). */
   suggested_actions: string[];
@@ -60,7 +60,7 @@ export interface Alert {
   suggested_action_codes: SuggestedAction[];
   /** Language the stored ai_explanation was written in. */
   ai_explanation_locale: Locale | null;
-  /** Who wrote ai_explanation: a model ("ai") or Legion's built-in rules ("local"). */
+  /** Who wrote ai_explanation: a model ("ai") or Argust's built-in rules ("local"). */
   ai_explanation_source?: "ai" | "local" | null;
   /** True only when a model wrote the stored explanation — show it as a suggestion. */
   ai_generated?: boolean;
@@ -489,7 +489,7 @@ export interface InvitePreview {
   email: string;
   role: "admin" | "analyst" | "viewer";
   tenant_name: string | null;
-  /** The address already has a Legion account: accept by signing in, not by choosing a password. */
+  /** The address already has a Argust account: accept by signing in, not by choosing a password. */
   existing_account?: boolean;
 }
 
@@ -582,7 +582,7 @@ export interface ChatMessage {
 
 export interface CopilotReply {
   reply: string;
-  /** "ai" when a model answered, "local" when Legion's built-in analysis did. */
+  /** "ai" when a model answered, "local" when Argust's built-in analysis did. */
   source: "ai" | "local";
   ai_generated: boolean;
   /** Always true: nothing in a reply is acted on. */
@@ -629,7 +629,13 @@ export interface Asset {
   risk: "critical" | "high" | "medium" | "low";
   online: boolean;
   last_seen: string;
+  /** What it is, as the first platform that knew said. */
+  kind: AssetKind;
+  /** Every platform that has reported it. */
+  sources: string[];
+  first_seen: string;
 }
+export type AssetKind = "server" | "endpoint" | "user" | "cloud" | "unknown";
 
 export function getAssets(filters?: {
   risk?: string;
@@ -863,6 +869,10 @@ export interface Overview {
     approvals_pending: number;
     recent: { decision_id: string; at: string; agent_id: string; agent_name: string | null; action: string; decision: FirewallDecisionName; rules: string[]; reason: string | null }[];
   };
+  /** Alerts per hour over the last 24 hours (oldest first), with the 24 hours before for comparison. */
+  activity: { hours: { at: string; count: number }[]; total_24h: number; previous_24h: number };
+  campaigns_active: number;
+  blocks_active: number;
   onboarding: { steps: { id: OnboardingStepId; done: boolean; optional: boolean }[]; complete: boolean };
 }
 
@@ -917,9 +927,23 @@ export interface AlertDelivery { connection: string; kind: string; status: "pend
 export function getAlertDeliveries(id: string): Promise<{ deliveries: AlertDelivery[] }> {
   return request(`/alerts/${encodeURIComponent(id)}/deliveries`);
 }
+export interface IntelReport {
+  status: "ok" | "not_configured" | "unavailable" | "no_indicator";
+  sources: { name: string; kind: string; ok: boolean }[];
+  results: { indicator: string; type: string; verdict: "malicious" | "suspicious" | "benign" | "unknown"; source: string; confidence: number | null; lastSeen: string | null; notes: string | null }[];
+  skipped: { value: string; reason: "private_address" | "invalid" | "unsupported" }[];
+}
+/** Asks the workspace's threat-intelligence sources about the alert's source address. Sends the address to them. */
+export function checkAlertReputation(id: string): Promise<IntelReport> {
+  return request(`/alerts/${encodeURIComponent(id)}/intel`, { method: "POST" });
+}
 /** Where GitHub sends alerts for one connection: this API's GitHub webhook, as an absolute URL. */
 export function githubWebhookUrl(connectionId: string): string {
   return `${absoluteApi("/security-events/webhook/github")}?connection=${encodeURIComponent(connectionId)}`;
+}
+/** Where a FortiGate automation stitch sends its events for one connection. */
+export function fortigateWebhookUrl(connectionId: string): string {
+  return `${absoluteApi("/security-events/webhook/fortigate")}?connection=${encodeURIComponent(connectionId)}`;
 }
 export function listConnections(): Promise<{ connections: ConnectionInfo[] }> {
   return request("/integrations");
@@ -929,6 +953,22 @@ export function createConnection(body: { kind: string; name: string; config: Rec
 }
 export function setConnectionStatus(id: string, action: "pause" | "resume"): Promise<ConnectionInfo> {
   return request(`/integrations/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+}
+export interface ConnectionHealth {
+  id: string; kind: string; name: string; direction: "in" | "out" | "intel" | "respond"; health: "ok" | "waiting" | "failing" | "overdue" | "stopped" | "paused";
+  alerts_24h: number | null; queued: number | null; undelivered: number | null;
+}
+export interface IntegrationHealth {
+  summary: { total: number; ok: number; attention: number; paused: number };
+  connections: ConnectionHealth[];
+  sources: { source: string; alerts_24h: number; last_alert_at: string | null }[];
+}
+export function getIntegrationHealth(): Promise<IntegrationHealth> {
+  return request("/integrations/health");
+}
+/** Ask Argust to poll a working pull connection at once instead of waiting for its interval. */
+export function checkConnectionNow(id: string): Promise<ConnectionInfo> {
+  return request(`/integrations/${encodeURIComponent(id)}/check`, { method: "POST" });
 }
 export function removeConnection(id: string): Promise<{ status: string }> {
   return request(`/integrations/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -1081,7 +1121,7 @@ export function updateAutoResponse(patch: Partial<Omit<AutoResponseSettings, "ac
 }
 
 
-// ---- Legion's five agents and their skills ---------------------------------
+// ---- Argust's five agents and their skills ---------------------------------
 export type LegionAgentName = "Sentinel" | "Hunter" | "Guardian" | "Oracle" | "Vanguard";
 export interface SkillInfo {
   name: string;
@@ -1104,7 +1144,7 @@ export function unassignSkill(identityId: string, skill: string): Promise<unknow
   return request(`/skills/assignments/${encodeURIComponent(identityId)}/${encodeURIComponent(skill)}`, { method: "DELETE" });
 }
 
-// ---- The seven most dangerous attack types: what Legion sees -----------------
+// ---- The seven most dangerous attack types: what Argust sees -----------------
 export type ThreatName = "ransomware" | "bec" | "phishing" | "ddos" | "ai_deception" | "espionage" | "supply_chain";
 export interface ThreatCoverage {
   threat: ThreatName;
@@ -1162,7 +1202,7 @@ export function rejectPayment(id: string): Promise<{ payment: PaymentCheck }> {
   return request(`/security/payments/${encodeURIComponent(id)}/reject`, { method: "POST" });
 }
 
-// --- Protection modes: how much Legion may do on its own, because a person said so (SOC core) ---
+// --- Protection modes: how much Argust may do on its own, because a person said so (SOC core) ---
 
 export type ProtectionMode = "manual" | "hybrid" | "automatic";
 export interface ProtectionSettings {
@@ -1198,9 +1238,25 @@ export function updateProtection(patch: { mode?: ProtectionMode; auto_actions?: 
 /** The emergency stop: refuses new actions and holds queued ones until lifted. */
 export const setActionsPaused = (paused: boolean, reason?: string) =>
   request<{ paused: boolean }>("/actions/controls", { method: "POST", body: JSON.stringify(reason ? { paused, reason } : { paused }) });
+export interface ResponseActionResult {
+  action: { id: string; action_id: string; status: "denied" | "recorded" | "awaiting_approval" | "queued" | "running" | "executed" | "failed" | "cancelled" | "rejected" | "expired" | "simulated"; error: string | null; target: string | null };
+}
+/** Ask Argust to act in a connected system for real. Critical actions wait for two other administrators. */
+export function proposeResponse(action_id: "host.isolate" | "host.release" | "account.disable" | "account.enable" | "edge.under_attack" | "edge.normal", input: Record<string, unknown>, reason: string): Promise<ResponseActionResult> {
+  const idempotency_key = `ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return request("/actions", { method: "POST", body: JSON.stringify({ action_id, input, mode: "live", idempotency_key, reason }) });
+}
+export interface ExecutedAction { id: string; action_id: string; input: Record<string, unknown>; target: string | null; status: string; created_at: string; result: Record<string, unknown> | null }
+/** Actions Argust really carried out, newest first (the list the undo view is built from). */
+export const getExecutedActions = () => request<{ actions: ExecutedAction[] }>("/actions?status=executed&limit=200");
 export const getSocApprovals = () => request<{ approvals: SocApproval[] }>("/approvals?status=pending");
 export function decideSocApproval(a: SocApproval, decision: "approve" | "reject", opts: { reason?: string; mfa_code?: string } = {}) {
   return request(`/approvals/${encodeURIComponent(a.id)}/decision`, {
     method: "POST", body: JSON.stringify({ decision, action_digest: a.action_digest, ...opts }),
   });
+}
+
+/** Change the plan of the subscription the workspace already has (no second checkout). */
+export function changePlan(choice: { plan: PlanId; interval: "month" | "year"; addons: AddonId[] }): Promise<{ status: "changed"; charged: "now" | "next_bill"; entitlements: PlanEntitlements }> {
+  return request("/billing/change-plan", { method: "POST", body: JSON.stringify(choice) });
 }
