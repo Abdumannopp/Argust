@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Legion's five agents and the skills each one has. Read-only: skills are
+ * Argust's five agents and the skills each one has. Read-only: skills are
  * tools an administrator can give to the organisation's own AI agents; this
  * page shows what exists and what each one is for.
  */
@@ -13,8 +13,8 @@ import ErrorNotice from "@/components/ErrorNotice";
 import { ApiError, getSkills, isLoggedIn, type LegionAgentName, type SkillInfo } from "@/lib/api";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 
-const ORDER: LegionAgentName[] = ["Sentinel", "Hunter", "Guardian", "Oracle", "Executor"];
-const ICON: Record<LegionAgentName, LucideIcon> = { Sentinel: Eye, Hunter: Crosshair, Guardian: ShieldCheck, Oracle: Sparkles, Executor: Scale };
+const ORDER: LegionAgentName[] = ["Sentinel", "Hunter", "Guardian", "Oracle", "Vanguard"];
+const ICON: Record<LegionAgentName, LucideIcon> = { Sentinel: Eye, Hunter: Crosshair, Guardian: ShieldCheck, Oracle: Sparkles, Vanguard: Scale };
 
 export default function TeamPage() {
   const router = useRouter();
@@ -32,9 +32,9 @@ export default function TeamPage() {
   }, [router]);
 
   return (
-    <div className="flex min-h-screen bg-canvas">
+    <div className="flex min-h-screen lg-app-bg">
       <Sidebar />
-      <div className="flex-1 p-4 sm:p-6">
+      <div className="flex-1 min-w-0 p-4 sm:p-6">
         <div className="max-w-4xl mx-auto space-y-5">
           <div>
             <h1 className="legion-title text-ink flex items-center gap-2"><Network size={18} />{m.title}</h1>
@@ -53,7 +53,7 @@ export default function TeamPage() {
                 const mine = skills.filter((s) => s.agent === agent);
                 const text = m.agents[agent];
                 return (
-                  <section key={agent} className="bg-surface border border-line rounded-2xl p-5" data-testid={`team-${agent}`}>
+                  <section key={agent} className="lg-surface p-5" data-testid={`team-${agent}`}>
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <span className="w-9 h-9 rounded-lg bg-brand/10 flex items-center justify-center shrink-0"><Icon size={17} className="text-brand-bright" /></span>

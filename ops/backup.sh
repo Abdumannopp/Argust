@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Back up Legion's database: dump → prove it restores → encrypt → copy off the
+# Back up Argust's database: dump → prove it restores → encrypt → copy off the
 # server → prune. Any failure exits non-zero, leaves no file that looks like a
 # good backup, records the failure in the status file and sends an alert.
 #
@@ -41,13 +41,13 @@ on_exit() {
     [[ -n "$REASON" ]] || REASON="unexpected error (exit $rc)"
     REASON="$(printf '%s' "$REASON" | scrub | tr '\n' ' ' | head -c 400)"
     status_set "last_attempt_at=$(now_iso)" "last_failure_at=$(now_iso)" "last_failure_stage=$STAGE" "last_failure_reason=$REASON"
-    send_alert "Legion backup FAILED on $(hostname)" "Stage: $STAGE. Reason: $REASON"
+    send_alert "Argust backup FAILED on $(hostname)" "Stage: $STAGE. Reason: $REASON"
     ping_monitor /fail
   fi
 }
 trap on_exit EXIT
 
-: "${DATABASE_URL:?DATABASE_URL must be set to the same value the Legion server uses}"
+: "${DATABASE_URL:?DATABASE_URL must be set to the same value the Argust server uses}"
 RETENTION_DAYS_LEGACY="${RETENTION_DAYS:-}"
 
 STAGE="preflight"
@@ -94,7 +94,10 @@ WORK="$(mktemp -d "$BACKUP_DIR/.work.XXXXXX")"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 PLAIN="$WORK/plain.dump"
 log "dumping database"
-pg_dump "$DATABASE_URL" -Fc > "$PLAIN" 2> "$WORK/dump.err" || fail "pg_dump failed: $(head -c 300 "$WORK/dump.err")"
+# --enable-row-security: some tables have row-level security (F-04). The dump's own session declares
+# no workspace and no enforcement, so the policies let every row through; without the flag pg_dump
+# refuses to dump such a table as a role the policies apply to (the API's role, with the split).
+pg_dump "$DATABASE_URL" --enable-row-security -Fc > "$PLAIN" 2> "$WORK/dump.err" || fail "pg_dump failed: $(head -c 300 "$WORK/dump.err")"
 [[ -s "$PLAIN" ]] || fail "pg_dump produced an empty file"
 pg_restore -l < "$PLAIN" > /dev/null || fail "the dump is not a readable pg_restore archive"
 
