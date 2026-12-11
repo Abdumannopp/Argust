@@ -1,6 +1,6 @@
-# Protection modes — Legion acts on its own only when an administrator allowed it
+# Protection modes — Argust acts on its own only when an administrator allowed it
 
-Legion watches around the clock, detects, explains, and — **only if an
+Argust watches around the clock, detects, explains, and — **only if an
 administrator switched it on** — carries out a small set of pre-approved
 actions by itself, tells the administrators, and records everything.
 Dangerous actions always wait for a person.
@@ -22,20 +22,24 @@ Dangerous actions always wait for a person.
 
 | Mode | Behaviour |
 |---|---|
-| `manual` (default) | Legion detects and recommends. Nothing is done without a person. |
-| `hybrid` | Legion does by itself **only the actions the administrator ticked**. Everything else asks. |
-| `automatic` | Legion does by itself every action that has a real executor and is not critical. |
+| `manual` (default) | Argust detects and recommends. Nothing is done without a person. |
+| `hybrid` | Argust does by itself **only the actions the administrator ticked**. Everything else asks. |
+| `automatic` | Argust does by itself every action that has a real executor and is not critical. |
 
 ## What is real, and what is not
 
-Only two actions have a real executor (`LIVE_ACTION_IDS`; a database `CHECK` enforces the same list):
+Only two actions can be allowed to run on their own (`LIVE_ACTION_IDS`; a database `CHECK` enforces the same list):
 
 - `ip.block` — add a **public** address to the blocklist.
 - `notify.admins` — e-mail the workspace administrators.
 
-Everything else (disable an account, isolate a host, kill a process, money, …)
-stays **simulation only** and always needs a person. These cannot be allowed
-(the API answers 422).
+Six more have an executor but can **never** be allowed to run on their own (`RESPONSE_LIVE_ACTION_IDS`): isolate
+or release a host through CrowdStrike, SentinelOne, Defender for Endpoint or Cortex XDR, suspend or restore an account in Okta or Microsoft Entra ID, and turn Cloudflare's Under Attack mode on or off during a flood (DDoS; R3, an administrator's own request runs at once). They need a separate response
+connection and people's approval every time — two administrators with a two-factor code for isolate and suspend
+([INTEGRATIONS.md](INTEGRATIONS.md), "Response"). Trying to put one in the automatic list is refused (422, and by
+the database).
+
+Everything else (kill a process, money, other identity systems and EDRs, …) stays **simulation only**.
 
 ## Safety rules (cannot be changed by settings)
 
@@ -54,7 +58,7 @@ stays **simulation only** and always needs a person. These cannot be allowed
 
 - `GET /soc/protection` — current mode and effective mode.
 - `PUT /soc/protection` — `{mode, auto_actions, acknowledge}`.
-- `GET /soc/protection/report?days=7` — what Legion did on its own, and who changed the settings.
+- `GET /soc/protection/report?days=7` — what Argust did on its own, and who changed the settings.
 - Metrics: `legion_soc_actions_live`, `legion_soc_workspaces_protection_active`. The page alert `LegionLiveActionDetected` fires only when a live action exists while **no** workspace has opted in.
 
 ## Honest limits

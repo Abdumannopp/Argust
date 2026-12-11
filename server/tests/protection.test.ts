@@ -1,5 +1,5 @@
 /**
- * Protection modes: Legion acts on its own only because an administrator said so, and only within what
+ * Protection modes: Argust acts on its own only because an administrator said so, and only within what
  * they said. These tests prove the chain end to end, against a real PostgreSQL:
  *
  *   settings (who may change them, what it takes) → the policy decision → the action engine → the
@@ -23,7 +23,7 @@ import * as outbox from "../src/outbox.js";
 import { config } from "../src/config.js";
 import type { User } from "../src/types.js";
 import { putPolicy } from "../src/policy/store.js";
-import { catalogList, LIVE_ACTION_IDS } from "../src/policy/catalog.js";
+import { catalogList, LIVE_ACTION_IDS, RESPONSE_LIVE_ACTION_IDS } from "../src/policy/catalog.js";
 import { ActionError, failLiveUnknown, getAction, proposeAction, runQueued, setPaused, syncWithApproval, type Proposal } from "../src/actions/engine.js";
 import { decide } from "../src/approvals/engine.js";
 import { EXECUTOR_IDS } from "../src/actions/live.js";
@@ -158,19 +158,24 @@ describe("turning protection on takes an administrator who just proved who they 
   });
 
   it("the three lists agree: catalog, executors and the database CHECK", async () => {
-    expect([...EXECUTOR_IDS].sort()).toEqual([...LIVE_ACTION_IDS].sort());
+    expect([...EXECUTOR_IDS].sort()).toEqual([...LIVE_ACTION_IDS, ...RESPONSE_LIVE_ACTION_IDS].sort());
     const def = (await query("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = 'tenants'::regclass AND pg_get_constraintdef(oid) LIKE '%protection_auto_actions%'")).rows[0].d as string;
     for (const id of LIVE_ACTION_IDS) expect(def).toContain(`'${id}'`);
     expect(def.match(/'[a-z]+\.[a-z_]+'/g)).toHaveLength(LIVE_ACTION_IDS.length);
     // Every live-capable action exists in the catalog, and none is critical.
     for (const id of LIVE_ACTION_IDS) expect(catalogList().find((c) => c.id === id)?.class).not.toBe("R4");
+    // Response in a customer's systems can be executed, but the database will not let a workspace pre-authorise it.
+    for (const id of RESPONSE_LIVE_ACTION_IDS) {
+      expect(def).not.toContain(`'${id}'`);
+      await expect(query("UPDATE tenants SET protection_auto_actions = ARRAY[$2] WHERE id = $1", [tA, id]), id).rejects.toThrow(/check constraint/);
+    }
   });
 });
 
 describe("hybrid: what the administrator pre-authorised runs on its own; everything else asks", () => {
   beforeEach(async () => { await enable("hybrid", ["ip.block"]); });
 
-  it("a pre-authorised block is done at once, by Legion, and is recorded everywhere", async () => {
+  it("a pre-authorised block is done at once, by Argust, and is recorded everywhere", async () => {
     config.smtpHost = "smtp.test.invalid";
     const { action } = await proposeAction(tA, block("185.220.101.70", { reason: "brute force campaign" }));
     expect(action).toMatchObject({ status: "queued", policy_decision: "ALLOW", execution_mode: "live", approval_id: null });
@@ -186,7 +191,7 @@ describe("hybrid: what the administrator pre-authorised runs on its own; everyth
     // …and the administrators were told, in the same commit: one mail each, saying what and why.
     const mails = (await query("SELECT recipient, payload FROM notification_outbox WHERE tenant_id = $1 AND kind = 'protection_email' ORDER BY recipient", [tA])).rows;
     expect(mails.map((m) => m.recipient)).toEqual(["a1@a.io", "a2@a.io"]);
-    expect(mails[0].payload.subject).toContain("Legion acted on its own");
+    expect(mails[0].payload.subject).toContain("Argust acted on its own");
     expect(mails[0].payload.text).toContain("185.220.101.70");
     expect(mails[0].payload.text).toContain("brute force campaign");
   });
@@ -236,7 +241,7 @@ describe("hybrid: what the administrator pre-authorised runs on its own; everyth
   });
 });
 
-describe("automatic: everything Legion can really do and that is not critical — and still never what needs a person", () => {
+describe("automatic: everything Argust can really do and that is not critical — and still never what needs a person", () => {
   beforeEach(async () => { await enable("automatic", []); });
 
   it("runs the actions it has an executor for", async () => {
@@ -247,13 +252,28 @@ describe("automatic: everything Legion can really do and that is not critical �
     expect((await runQueued(tA, mail.action.id))?.status).toBe("executed");
   });
 
-  it("never does what it cannot do for real: critical and money actions stay simulation-only, whoever asks", async () => {
-    for (const [id, input] of [["account.disable", { account: "jdoe", system: "entra" }], ["host.isolate", { host: "web-01" }], ["payment.release", { payment_id: "PAY-0123456789ABCDEF" }], ["ip.unblock", { ip: "185.220.101.4" }]] as const) {
+  it("never does what it cannot do for real: money actions stay simulation-only, whoever asks", async () => {
+    for (const [id, input] of [["payment.release", { payment_id: "PAY-0123456789ABCDEF" }], ["payment.reject", { payment_id: "PAY-0123456789ABCDEF" }], ["ip.unblock", { ip: "185.220.101.4" }]] as const) {
       const a = (await proposeAction(tA, agent(id, input))).action;
       expect(a.status, id).toBe("denied");
       const h = await request(app).post("/actions").set(...as(admin)).send({ action_id: id, input, mode: "live", idempotency_key: key() });
       expect(h.body.action.status, id).toBe("denied");
     }
+  });
+
+  it("response in a customer's systems never runs on its own, in any mode: it waits for people, whoever asks", async () => {
+    await enable("automatic", []);
+    for (const [id, input] of [["account.disable", { account: "jdoe@acme.io", system: "okta" }], ["host.isolate", { host: "web-01" }], ["host.release", { host: "web-01" }], ["account.enable", { account: "jdoe@acme.io", system: "okta" }]] as const) {
+      const a = (await proposeAction(tA, agent(id, input))).action;
+      expect(a.status, id).toBe("awaiting_approval");
+      // Running it before anyone approved does nothing.
+      expect((await runQueued(tA, a.id))?.status, id).toBe("awaiting_approval");
+    }
+    for (const [id, input] of [["account.disable", { account: "jdoe@acme.io", system: "okta" }], ["host.isolate", { host: "web-01" }]] as const) {
+      const h = await request(app).post("/actions").set(...as(admin)).send({ action_id: id, input, mode: "live", idempotency_key: key() });
+      expect(h.body.action.status, id).toBe("awaiting_approval");
+    }
+    expect((await query("SELECT count(*)::int AS n FROM action_requests WHERE tenant_id = $1 AND status IN ('queued', 'running', 'executed')", [tA])).rows[0].n).toBe(0);
   });
 
   it("anything an AI model produced waits for a person, even here", async () => {
@@ -388,7 +408,7 @@ describe("from a real alert to a real block, without anyone clicking", () => {
     expect(steps.find((s: { name: string }) => s.name === "notify").action_status).toBe("awaiting_approval");
   });
 
-  it("test alerts, samples, the demo and Legion's own monitors never start anything", async () => {
+  it("test alerts, samples, the demo and Argust's own monitors never start anything", async () => {
     await enable("automatic", []);
     for (const [i, source] of ["legion-test", "mock", "demo", "legion-monitor", "legion-agent-security"].entries()) {
       await outbox.insertAlertAndNotify(newAlert(`SEC-T${i}`, { source }) as never);
@@ -408,7 +428,7 @@ describe("from a real alert to a real block, without anyone clicking", () => {
   });
 });
 
-describe("the report: what Legion did, in one place", () => {
+describe("the report: what Argust did, in one place", () => {
   it("counts what ran on its own, what a person approved, what a person did, what is waiting and what failed", async () => {
     await enable("hybrid", ["ip.block"]);
     const auto = (await proposeAction(tA, block("185.220.101.130"))).action; await runQueued(tA, auto.id);
@@ -429,7 +449,7 @@ describe("the report: what Legion did, in one place", () => {
   });
 });
 
-describe("old history of what Legion did is pruned like the rest, and nothing else is", () => {
+describe("old history of what Argust did is pruned like the rest, and nothing else is", () => {
   it("executed and failed live actions go with the retention period; pending ones never do; both lists agree", async () => {
     await enable("automatic", []);
     const old = (await proposeAction(tA, block("185.220.101.150"))).action; await runQueued(tA, old.id);

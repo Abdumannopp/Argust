@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { Agent } from "../types.js";
 import type { RiskClass } from "./types.js";
 
-export const CATALOG_VERSION = "2026-11-04.1";
+export const CATALOG_VERSION = "2026-12-11.1";
 
 const noControl = (s: string) => !/[\u0000-\u001f\u007f]/.test(s);
 const text = (max: number) => z.string().trim().min(1).max(max).refine(noControl, "Text must not contain control characters");
@@ -18,11 +18,13 @@ const ip = z.string().trim().min(2).max(45).refine((v) => isIP(v) !== 0, "Not an
 const alertId = z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_.:-]+$/, "Not an alert id");
 const paymentId = z.string().regex(/^PAY-[0-9A-F]{16}$/, "Not a payment id");
 const reason = text(500).optional();
+/** Which EDR to act through, when a workspace has more than one response connection (integrations/response.ts has the same list). */
+const via = z.enum(["crowdstrike_response", "sentinelone_response", "defender_response", "cortex_response"]).optional();
 
 export interface CatalogEntry {
   id: string;
   class: RiskClass;
-  /** read: changes nothing. write: changes Legion's or a customer system's state. */
+  /** read: changes nothing. write: changes Argust's or a customer system's state. */
   effect: "read" | "write";
   /** Which agents may propose it. Humans are governed by RBAC on the route. */
   agents: readonly Agent[];
@@ -83,17 +85,52 @@ const entries: CatalogEntry[] = [
   {
     id: "host.isolate", class: "R4", effect: "write", agents: ["Vanguard"], reversible: true,
     summary: "Isolate a host from the network through an EDR",
-    input: z.strictObject({ host: text(200), reason }), targetOf: (i) => String(i.host),
+    input: z.strictObject({ host: text(200), reason, via }), targetOf: (i) => String(i.host),
+  },
+  // The way back from the two above. Lower risk (it restores what was there), still a change in a customer system.
+  {
+    id: "account.enable", class: "R3", effect: "write", agents: ["Vanguard"], reversible: true,
+    summary: "Restore a user account that was disabled in a connected identity system",
+    input: z.strictObject({ account: text(200), system: z.enum(["entra", "okta", "google"]), reason }), targetOf: (i) => `${String(i.system)}:${String(i.account)}`,
+  },
+  // During a flood (DDoS): Cloudflare's Under Attack mode, through a Cloudflare response connection. Reversible and
+  // it cuts nobody off (visitors get a short browser check), so an administrator's own request runs at once; a
+  // machine's proposal waits for a person, and it can never be pre-authorised (RESPONSE_LIVE_ACTION_IDS).
+  {
+    id: "edge.under_attack", class: "R3", effect: "write", agents: ["Vanguard"], reversible: true,
+    summary: "Turn on Cloudflare's Under Attack mode for the site during a flood (DDoS)",
+    input: z.strictObject({ reason }), targetOf: () => "cloudflare zone",
+  },
+  {
+    id: "edge.normal", class: "R3", effect: "write", agents: ["Vanguard"], reversible: true,
+    summary: "Turn Cloudflare's Under Attack mode off again (back to the normal security level)",
+    input: z.strictObject({ reason }), targetOf: () => "cloudflare zone",
+  },
+  {
+    id: "host.release", class: "R3", effect: "write", agents: ["Vanguard"], reversible: true,
+    summary: "Release a host from network isolation through an EDR",
+    input: z.strictObject({ host: text(200), reason, via }), targetOf: (i) => String(i.host),
   },
 ];
 
 /**
- * The actions Legion can really carry out (actions/live.ts has an executor for each). Everything else
+ * The actions Argust can really carry out (actions/live.ts has an executor for each). Everything else
  * stays simulation-only, whatever a policy or a workspace says: there is nothing to call.
  * The same list is a CHECK on tenants.protection_auto_actions (migration 0012), so adding one needs
  * a migration as well as code, and a test (protection.test.ts) keeps the three in step.
  */
 export const LIVE_ACTION_IDS: readonly string[] = ["ip.block", "notify.admins"];
+
+/**
+ * Response in a customer's own systems, through a response connector (integrations/response.ts). They have an
+ * executor too, but they are a different thing from the list above: they can NEVER be pre-authorised. A machine's
+ * proposal always waits for people (isolate and disable are critical: two people, each with a second-factor code),
+ * and only an administrator can start one by hand. They are not in the database's list of actions a workspace may
+ * let Argust take on its own, and policy/evaluate.ts never treats them as authorised by a protection setting.
+ */
+export const RESPONSE_LIVE_ACTION_IDS: readonly string[] = ["host.isolate", "host.release", "account.disable", "account.enable", "edge.under_attack", "edge.normal"];
+/** Everything Argust has an executor for. */
+export const EXECUTABLE_ACTION_IDS: readonly string[] = [...LIVE_ACTION_IDS, ...RESPONSE_LIVE_ACTION_IDS];
 
 const byId = new Map(entries.map((e) => [e.id, Object.freeze(e)]));
 
