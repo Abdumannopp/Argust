@@ -1,6 +1,6 @@
 /**
  * Simulators: what an action WOULD do, computed from current data with reads
- * only. Nothing here writes, sends, blocks or calls out. What Legion really does
+ * only. Nothing here writes, sends, blocks or calls out. What Argust really does
  * (only in a workspace that opted in) lives in live.ts and nowhere else.
  */
 import { queryOne } from "../db/pool.js";
@@ -55,7 +55,19 @@ const SIMULATORS: Record<string, Simulator> = {
   "host.isolate": async (t, i) => connectorSim(t, "host.isolate", i),
   "account.enable": async (t, i) => connectorSim(t, "account.enable", i),
   "host.release": async (t, i) => connectorSim(t, "host.release", i),
+  "edge.under_attack": async (t) => edgeSim(t, "under_attack"),
+  "edge.normal": async (t) => edgeSim(t, null),
 };
+
+/** What Cloudflare would be asked to set, read from the workspace's Cloudflare response connection. Nothing is sent. */
+async function edgeSim(tenantId: string, level: "under_attack" | null) {
+  const c = await queryOne<{ normal_level: string | null }>(
+    "SELECT config->>'normal_level' AS normal_level FROM integration_connections WHERE tenant_id = $1 AND kind = 'cloudflare_response' AND status = 'active' ORDER BY created_at LIMIT 1",
+    [tenantId],
+  );
+  if (!c) return { would: "refuse", why: "no_cloudflare_response_connection" };
+  return { would: "set_security_level", level: level ?? c.normal_level ?? "medium", connector_available: true };
+}
 
 /** What a connected system would be asked to do (integrations/action-connectors.ts). Nothing is sent. */
 async function connectorSim(tenantId: string, actionId: string, input: Record<string, unknown>) {

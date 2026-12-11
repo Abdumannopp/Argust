@@ -1,5 +1,5 @@
 /**
- * Live executors: the actions Legion can really carry out, and the checks that run AT THE MOMENT it does.
+ * Live executors: the actions Argust can really carry out, and the checks that run AT THE MOMENT it does.
  *
  * Reaching here already means the policy engine and the workspace's protection settings agreed. These
  * executors do not trust that: each one checks the facts again (plan, address, allowlist), because the
@@ -9,7 +9,8 @@
  * Two can be pre-authorised: block an address for a limited time (Wazuh and the dashboard read the same
  * blocklist) and e-mail the administrators. LIVE_ACTION_IDS (policy/catalog.ts) and the CHECK on
  * tenants.protection_auto_actions list those two. Four more act in the customer's own systems through a
- * response connection (isolate/release a host, disable/restore an account); they are never pre-authorised
+ * response connection (isolate/release a host, disable/restore an account, Cloudflare's Under Attack mode on/off);
+ * they are never pre-authorised
  * (RESPONSE_LIVE_ACTION_IDS). Anything else stays simulation-only (actions/simulate.ts).
  */
 import { EXECUTABLE_ACTION_IDS } from "../policy/catalog.js";
@@ -60,7 +61,7 @@ const EXECUTORS: Record<string, Executor> = {
   "notify.admins": async (tenantId, input, ctx) => {
     const subject = String(input.subject);
     const queued = await transaction((client) => enqueueProtectionNotice(client, tenantId, `notify:${ctx.actionId}`, {
-      kind: "notice", title: subject, facts: [["Alert", String(input.alert_id ?? "—")], ["Sent by", "Legion (protection)"]],
+      kind: "notice", title: subject, facts: [["Alert", String(input.alert_id ?? "—")], ["Sent by", "Argust (protection)"]],
       path: input.alert_id ? `/incident/${encodeURIComponent(String(input.alert_id))}` : "/",
     }));
     // dedupe_key makes a repeat queue nothing, so "0" after a retry is fine; with no mail server it is not "sent".
@@ -79,7 +80,7 @@ async function respondThrough(tenantId: string, action: ResponseAction, target: 
   const conns = kinds.length ? await queryAll<{ id: string; tenant_id: string; kind: string; name: string; config: Record<string, unknown> | null; secrets_enc: string | null }>(
     "SELECT id, tenant_id, kind, name, config, secrets_enc FROM integration_connections WHERE tenant_id = $1 AND status = 'active' AND kind = ANY($2::text[]) ORDER BY created_at LIMIT 2", [tenantId, kinds]) : [];
   if (!conns.length) throw new LiveRefused("no_connector", "No response connection for this is set up in the workspace (Connect page)");
-  if (conns.length > 1) throw new LiveRefused("no_connector", "More than one response connection could do this; say which one to act through (Legion does not choose between them)");
+  if (conns.length > 1) throw new LiveRefused("no_connector", "More than one response connection could do this; say which one to act through (Argust does not choose between them)");
   const c = conns[0]!;
   if (c.tenant_id !== tenantId) throw new LiveRefused("no_connector", "No response connection for this workspace");
   const adapter = responseAdapter(c.kind)!;
@@ -93,7 +94,8 @@ async function respondThrough(tenantId: string, action: ResponseAction, target: 
     const done = await adapter.respond({ id: c.id, tenantId, config: c.config ?? {}, secrets }, action, target, controller.signal);
     await queryAll("UPDATE integration_connections SET failures = 0, last_success_at = now(), last_error = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2", [c.id, tenantId]).catch(() => { /* health is best effort */ });
     await store.audit({
-      tenant_id: tenantId, user_id: null, user_email: null, action: `security.response.${action}`, resource_type: action.startsWith("host.") ? "host" : "account", resource_id: target.slice(0, 200),
+      tenant_id: tenantId, user_id: null, user_email: null, action: `security.response.${action}`,
+      resource_type: action.startsWith("host.") ? "host" : action.startsWith("edge.") ? "zone" : "account", resource_id: done.target.slice(0, 200),
       detail: `through ${adapter.manifest.displayName} (${c.name}), action ${ctx.actionId}`, ip_address: null,
     });
     return { did: done.did, target: done.target, through: adapter.manifest.displayName, connection: c.name };
@@ -110,6 +112,9 @@ EXECUTORS["host.isolate"] = (t, i, ctx) => respondThrough(t, "host.isolate", Str
 EXECUTORS["host.release"] = (t, i, ctx) => respondThrough(t, "host.release", String(i.host), null, ctx, viaOf(i));
 EXECUTORS["account.disable"] = (t, i, ctx) => respondThrough(t, "account.disable", String(i.account), String(i.system), ctx);
 EXECUTORS["account.enable"] = (t, i, ctx) => respondThrough(t, "account.enable", String(i.account), String(i.system), ctx);
+// The zone is the Cloudflare response connection's own: there is nothing to name, and nothing a request can point elsewhere.
+EXECUTORS["edge.under_attack"] = (t, _i, ctx) => respondThrough(t, "edge.under_attack", "cloudflare zone", null, ctx);
+EXECUTORS["edge.normal"] = (t, _i, ctx) => respondThrough(t, "edge.normal", "cloudflare zone", null, ctx);
 
 export const hasLiveExecutor = (actionId: string): boolean => actionId in EXECUTORS;
 

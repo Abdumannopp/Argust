@@ -2,6 +2,7 @@ import { defineMessages, plural } from "../core";
 
 export const assets = defineMessages({
   en: {
+    kpi: { total: "Devices", online: "Online", atRisk: "High or critical risk", critical: "Critical risk" },
     title: "Assets",
     summary: (devices: number, online: number) =>
       `${plural("en", devices, { one: `${devices} device`, other: `${devices} devices` })} · ${online} online`,
@@ -21,6 +22,6 @@ export const assets = defineMessages({
     online: "Online",
     offline: "Offline",
     empty: "No devices match this view.",
-    loadError: "Couldn't reach the Legion API. Is the backend running?",
+    loadError: "Couldn't reach the Argust API. Is the backend running?",
   },
 });

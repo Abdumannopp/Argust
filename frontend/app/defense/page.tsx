@@ -13,6 +13,7 @@ import Sidebar from "@/components/Sidebar";
 import ErrorNotice from "@/components/ErrorNotice";
 import ProtectionSection from "@/components/ProtectionSection";
 import ResponseUndo from "@/components/ResponseUndo";
+import EdgeResponseCard from "@/components/EdgeResponseCard";
 import {
   ApiError, AttackCampaign, AutoResponseSettings, IpBlock, PaymentCheck, PaymentConsent, ThreatCoverage,
   acknowledgePaymentNotice, blockAddress, getAutoResponse, getPaymentConsent, getBlocks, getCampaigns, getCoverage, getHeldPayments, rejectPayment, releasePayment, getMe, isLoggedIn, unblockAddress, updateAutoResponse,
@@ -145,9 +146,10 @@ export default function DefensePage() {
             <div className="flex justify-center py-16"><Loader2 size={18} className="animate-spin text-ink-faint" /></div>
           ) : (
             <>
-              {/* Protection mode: how much Legion may do on its own, chosen by an administrator */}
+              {/* Protection mode: how much Argust may do on its own, chosen by an administrator */}
               <ProtectionSection isAdmin={isAdmin} />
               <ResponseUndo isAdmin={isAdmin} />
+              <EdgeResponseCard isAdmin={isAdmin} />
 
               {/* Automatic response */}
               <section className={card}>

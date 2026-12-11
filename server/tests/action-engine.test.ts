@@ -270,6 +270,7 @@ describe("v0 has no path to a side effect", () => {
       "payment.reject": { payment_id: "PAY-00000000000000AA" }, "payment.release": { payment_id: "PAY-00000000000000AA" },
       "account.disable": { account: "jdoe", system: "okta" }, "host.isolate": { host: "web-01" },
       "account.enable": { account: "jdoe", system: "okta" }, "host.release": { host: "web-01" },
+      "edge.under_attack": { reason: "flood on the shop" }, "edge.normal": {},
     };
     expect(Object.keys(inputs).sort()).toEqual(catalogList().map((c) => c.id).sort());
     const before = await sideEffectSnapshot();

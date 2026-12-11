@@ -44,7 +44,7 @@ import { RESPONSE_ADAPTERS, type ResponseAdapter } from "./response.js";
 
 const adapters = new Map<string, Adapter>();
 const BUILT_IN = new Set(["wazuh", "generic_webhook", "cef", "slack", "jira", "m365", "guardduty", "azure", "gcp", "okta", "pagerduty", "teams", "github",
-  "crowdstrike", "sentinelone", "msentinel", "securityhub", "elastic", "splunk", "cloudflare", "gworkspace", "servicenow", "opsgenie", "virustotal", "misp", "opencti", "crowdstrike_response", "okta_response", "entra_response", "abuseipdb", "entra_id", "cortex_xdr", "tenable", "qualys", "fortigate", "sentinelone_response", "defender_response", "cortex_response"]);
+  "crowdstrike", "sentinelone", "msentinel", "securityhub", "elastic", "splunk", "cloudflare", "gworkspace", "servicenow", "opsgenie", "virustotal", "misp", "opencti", "crowdstrike_response", "okta_response", "entra_response", "abuseipdb", "entra_id", "cortex_xdr", "tenable", "qualys", "fortigate", "sentinelone_response", "defender_response", "cortex_response", "cloudflare_response"]);
 
 export function register(adapter: Adapter): void {
   if (!/^[a-z][a-z0-9_]{1,40}$/.test(adapter.manifest.kind)) throw new Error(`invalid integration kind: ${adapter.manifest.kind}`);
@@ -73,7 +73,7 @@ export function connectedPushAdapter(kind: string): (PushAdapter & { configSchem
   const a = adapters.get(kind) as (PushAdapter & { configSchema?: unknown; secretFields?: unknown }) | undefined;
   return a && a.manifest.inbound === "push" && a.configSchema && Array.isArray(a.secretFields) ? (a as never) : null;
 }
-/** A connector Legion can act through (isolate a host, suspend an account). Only the action engine uses it. */
+/** A connector Argust can act through (isolate a host, suspend an account). Only the action engine uses it. */
 export function responseAdapter(kind: string): ResponseAdapter | null {
   const a = adapters.get(kind);
   return a && "respond" in a ? (a as ResponseAdapter) : null;
@@ -137,7 +137,7 @@ const PLANNED: IntegrationManifest[] = [
     auth: "Configured in the firewall policy (mcp.servers); tool servers verify single-use tickets.",
   },
   {
-    kind: "a2a", displayName: "Agent-to-agent", vendor: "Legion", status: "available", plane: "tool", inbound: null, outbound: ["respond"],
+    kind: "a2a", displayName: "Agent-to-agent", vendor: "Argust", status: "available", plane: "tool", inbound: null, outbound: ["respond"],
     egressHosts: [],
     summary: "Requests between a workspace's agents, relayed and bounded by the agent firewall with the authority carried down the chain.",
     auth: "Agent identities and short-lived tokens; allowlisted agent pairs in the firewall policy.",
