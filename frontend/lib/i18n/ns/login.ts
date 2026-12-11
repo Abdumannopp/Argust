@@ -2,12 +2,14 @@ import { defineMessages } from "../core";
 
 export const login = defineMessages({
   en: {
+    showPassword: "Show password",
+    hidePassword: "Hide password",
     eyebrow: "Sign in to your console",
     headline: {
       line1: "Stop Chasing Alerts.",
       line2: "Start Stopping Threats.",
     },
-    intro: "Turn thousands of security alerts into clear, actionable decisions with Legion AI.",
+    intro: "Turn thousands of security alerts into clear, actionable decisions with Argust AI.",
     forgotPassword: "Forgot password?",
     startTrial: "Start a free trial",
     resendConfirmation: "Send the confirmation link again",

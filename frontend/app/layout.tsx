@@ -3,13 +3,14 @@ import localFont from "next/font/local";
 import { cookies } from "next/headers";
 import "./globals.css";
 import { LanguageProvider } from "@/lib/i18n/LanguageContext";
+import ReauthDialog from "@/components/ReauthDialog";
 import { DEFAULT_LOCALE, isLocale, LOCALE_STORAGE_KEY } from "@/lib/i18n/core";
 import { translations } from "@/lib/i18n/translations";
 import { palette } from "@/lib/theme";
 
 // Michroma (SIL Open Font License, app/fonts/Michroma-OFL.txt) — the wide
-// geometric face of the Legion logo. Bundled rather than fetched from Google
-// at build time, so an offline or firewalled server can still build Legion.
+// geometric face of the Argust logo. Bundled rather than fetched from Google
+// at build time, so an offline or firewalled server can still build Argust.
 const display = localFont({
   src: "./fonts/Michroma-latin.woff2",
   variable: "--font-display",
@@ -41,7 +42,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: m.title,
     description: m.description,
-    applicationName: "Legion Cyber Intelligence", // i18n-ignore: product name
+    applicationName: "Argust — Intelligent Cyber Defense", // i18n-ignore: product name
   };
 }
 
@@ -57,7 +58,7 @@ export default async function RootLayout({
   return (
     <html lang={locale} className={`${display.variable} ${displayCyrillic.variable}`}>
       <body>
-        <LanguageProvider initialLocale={locale}>{children}</LanguageProvider>
+        <LanguageProvider initialLocale={locale}>{children}<ReauthDialog /></LanguageProvider>
       </body>
     </html>
   );

@@ -1,12 +1,12 @@
 /**
  * The integration contract.
  *
- * Legion is a platform that security data flows INTO (findings) and that
+ * Argust is a platform that security data flows INTO (findings) and that
  * people and agents act THROUGH. Wazuh is one integration among many; nothing
  * outside src/integrations knows any vendor's payload shape.
  *
- *   data plane   findings into Legion      push (the vendor calls us) or pull (we poll the vendor)
- *   tool plane   actions out of Legion     notify (Slack, Teams, …) or respond (agent tools, MCP, A2A)
+ *   data plane   findings into Argust      push (the vendor calls us) or pull (we poll the vendor)
+ *   tool plane   actions out of Argust     notify (Slack, Teams, …) or respond (agent tools, MCP, A2A)
  *
  * Every adapter turns vendor data into the same Finding; one ingestion path
  * (ingest.ts) stores it — idempotently, in one transaction with its
@@ -16,7 +16,7 @@
 import type { z } from "zod";
 import type { Severity } from "../types.js";
 
-/** A security finding in Legion's vocabulary, whatever produced it. */
+/** A security finding in Argust's vocabulary, whatever produced it. */
 export interface Finding {
   /** Stable id at the source. Together with the source and workspace it makes the alert id, so a re-sent finding is a duplicate, never a second alert. */
   externalId: string;
@@ -33,7 +33,7 @@ export interface Finding {
   /** 0–100: how sure the source is. */
   confidence: number;
   /** The asset to upsert in the inventory, if the source identifies one. */
-  asset?: { name: string; ip: string | null; os: string | null } | null;
+  asset?: { name: string; ip: string | null; os: string | null; kind?: "server" | "endpoint" | "user" | "cloud" | "unknown" } | null;
 }
 
 export type Plane = "data" | "tool";
@@ -47,13 +47,15 @@ export interface IntegrationManifest {
   status: Availability;
   plane: Plane;
   inbound: "push" | "pull" | null;
-  outbound: ("notify" | "respond")[];
+  outbound: ("notify" | "ticket" | "respond")[];
   /** Hosts a pull/outbound adapter may call (adapterFetch refuses anything else). */
   egressHosts: string[];
   /** What it brings in or does, for the catalogue. */
   summary: string;
   /** How it authenticates to or from the vendor. */
   auth: string;
+  /** A threat-intelligence source that is asked about indicators (IntelAdapter). */
+  intel?: true;
 }
 
 /** A configured connection as an adapter sees it: its settings and opened secrets. */
@@ -66,14 +68,14 @@ export interface ConnectionContext {
 
 export type NormalizeResult = { skipped: true; reason: string } | { skipped: false; source: string; findings: Finding[] };
 
-/** A vendor that calls Legion (webhook). Authentication happens before normalize() is called. */
+/** A vendor that calls Argust (webhook). Authentication happens before normalize() is called. */
 export interface PushAdapter {
   manifest: IntegrationManifest & { inbound: "push" };
   /** Pure: bytes already authenticated and parsed → findings. Must not throw on hostile input. */
   normalize(payload: unknown): NormalizeResult;
 }
 
-/** A vendor Legion polls. Runs on whichever instance claims the connection. */
+/** A vendor Argust polls. Runs on whichever instance claims the connection. */
 export interface PullAdapter {
   manifest: IntegrationManifest & { inbound: "pull" };
   /** Validates the connection's non-secret settings. */
@@ -88,4 +90,80 @@ export interface PullAdapter {
   poll(conn: ConnectionContext, cursor: unknown, signal: AbortSignal): Promise<{ findings: Finding[]; cursor: unknown }>;
 }
 
-export type Adapter = PushAdapter | PullAdapter;
+/** What Argust sends to an outbound connector for one alert. Plain data; the adapter formats it. */
+export interface OutboundMessage {
+  type: "notify" | "ticket";
+  alertId: string;
+  title: string;
+  severity: Severity;
+  summary: string;
+  sourceIp: string | null;
+  target: string | null;
+  /** Link back to the alert in the dashboard. */
+  link: string;
+  /** Set by the delivery layer on a retry: a ticket an earlier attempt already created (audit A-6). */
+  ticket?: { key?: string; url?: string };
+  /** Set by the delivery layer: when an earlier attempt started creating a ticket whose outcome is unknown (ISO time). */
+  createAttemptedAt?: string;
+}
+
+/** Lets an adapter record, durably and at once, what it has done so far, so a retry can pick up from there. */
+export type RememberFn = (patch: Record<string, unknown>) => Promise<void>;
+
+export interface DeliveryResult {
+  /** The external object that was created (a ticket), if any. */
+  ref?: { key: string; url: string };
+}
+
+/** Thrown by an adapter when retrying cannot help (bad credentials, unknown project): the job is dead-lettered at once. */
+export class PermanentDeliveryError extends Error {}
+
+/**
+ * Thrown by an adapter that is deliberately waiting (not failing): the message is retried later, but the wait is
+ * not counted against the connection's health, so a healthy connection is never stopped for being careful.
+ */
+export class DeferredDelivery extends Error {}
+
+/**
+ * A connector Argust sends INTO (chat notification, ticket). It can tell a person or open a ticket; it
+ * can never change anything in the customer's environment: `outbound` is "notify" or "ticket" only, and a
+ * test fails if an outbound adapter claims "respond" or reaches the blocklist/action code.
+ */
+export interface OutboundAdapter {
+  manifest: IntegrationManifest & { inbound: null; plane: "tool" };
+  configSchema: z.ZodType<Record<string, unknown>>;
+  secretFields: string[];
+  /** Rejects secrets that cannot be right (a Slack URL on another host) when the connection is saved. */
+  validateSecrets?(secrets: Record<string, string>): string | null;
+  /** At-least-once: must be idempotent per message.alertId where the vendor allows it (tickets look the alert up first). */
+  deliver(conn: ConnectionContext, message: OutboundMessage, signal: AbortSignal, remember?: RememberFn): Promise<DeliveryResult>;
+}
+
+export type IntelIndicatorType = "ip" | "domain" | "url" | "hash" | "cve" | "email";
+export interface IntelIndicator { type: IntelIndicatorType; value: string }
+/** One source's answer about one indicator. `notes` is the source's text: untrusted, shown as data. */
+export interface IntelAnswer {
+  indicator: string;
+  type: IntelIndicatorType;
+  verdict: "malicious" | "suspicious" | "benign" | "unknown";
+  confidence: number | null;
+  lastSeen: string | null;
+  notes: string | null;
+}
+
+/**
+ * A threat-intelligence source Argust ASKS (VirusTotal, MISP, OpenCTI). Read only: it answers "what is known
+ * about this indicator"; it brings in no alerts and can change nothing. Only what `supports` lists is ever
+ * sent to it, and an indicator it has nothing on is simply left out of the answer (no source, no opinion).
+ */
+export interface IntelAdapter {
+  manifest: IntegrationManifest & { inbound: null; plane: "data"; intel: true };
+  configSchema: z.ZodType<Record<string, unknown>>;
+  secretFields: string[];
+  supports: IntelIndicatorType[];
+  /** How many indicators one call may spend on this source (vendor quotas). */
+  maxPerCall: number;
+  lookup(conn: ConnectionContext, indicators: IntelIndicator[], signal: AbortSignal): Promise<IntelAnswer[]>;
+}
+
+export type Adapter = PushAdapter | PullAdapter | OutboundAdapter | IntelAdapter | import("./response.js").ResponseAdapter;

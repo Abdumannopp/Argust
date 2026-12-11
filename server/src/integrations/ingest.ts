@@ -1,5 +1,5 @@
 /**
- * The one way findings enter Legion, whatever produced them.
+ * The one way findings enter Argust, whatever produced them.
  *
  * Each finding becomes an alert in ONE transaction with its asset, its email
  * and its realtime frame (outbox.insertAlertAndNotify). The alert id is
@@ -12,7 +12,11 @@ import { createHmac } from "node:crypto";
 import { clip } from "../ai-safety.js";
 import { config } from "../config.js";
 import * as outbox from "../outbox.js";
+import { inTenant, queryOne, transaction } from "../db/pool.js";
+import { enqueueIntegrationMessages } from "../integration-notify.js";
+import * as store from "../store.js";
 import { correlate } from "../campaigns.js";
+import type { AssetKind } from "../types.js";
 import { respondToCampaigns } from "../blocklist.js";
 import type { Alert } from "../types.js";
 import type { Finding } from "./types.js";
@@ -26,6 +30,26 @@ export function findingAlertId(tenantId: string, source: string, externalId: str
  * A sensor's text, made safe to store: no NUL characters (the database refuses
  * them, which would turn one odd event into a request that can never succeed).
  */
+/**
+ * Asset intelligence: what kind of thing a source's assets are, when the adapter does not say itself.
+ * Wazuh agents run on servers; EDR products report endpoints; cloud security services report cloud resources.
+ * A SIEM or a generic webhook does not say, so its assets stay "unknown" until another source knows.
+ */
+const KIND_BY_SOURCE: Record<string, AssetKind> = {
+  wazuh: "server", crowdstrike: "endpoint", sentinelone: "endpoint", m365: "endpoint", cortex_xdr: "endpoint",
+  guardduty: "cloud", securityhub: "cloud", azure: "cloud", gcp: "cloud",
+};
+/** Identity sources: their alerts are about an account, which becomes a "user" asset. */
+const IDENTITY_SOURCES = new Set(["okta", "gworkspace", "entra_id"]);
+const ACCOUNT = /^[^\s@<>"]{1,64}@[a-z0-9.-]{3,253}$/i;
+
+export function assetFor(source: string, f: Finding): { name: string; ip: string | null; os: string | null; kind: AssetKind } | null {
+  if (f.asset?.name) return { name: f.asset.name, ip: f.asset.ip, os: f.asset.os, kind: f.asset.kind ?? KIND_BY_SOURCE[source] ?? "unknown" };
+  // The account an identity alert is about. Only something that is an account name; never free text.
+  if (IDENTITY_SOURCES.has(source) && f.target && ACCOUNT.test(f.target)) return { name: f.target.toLowerCase().slice(0, 255), ip: null, os: null, kind: "user" };
+  return null;
+}
+
 export function cleanFinding(f: Finding): Finding {
   return {
     ...f,
@@ -35,11 +59,39 @@ export function cleanFinding(f: Finding): Finding {
     sourceIp: f.sourceIp === null ? null : stripNul(f.sourceIp),
     target: f.target === null ? null : stripNul(f.target),
     mitre: f.mitre.map(stripNul),
-    asset: f.asset ? { name: stripNul(f.asset.name), ip: f.asset.ip === null ? null : stripNul(f.asset.ip), os: f.asset.os === null ? null : stripNul(f.asset.os) } : f.asset,
+    asset: f.asset ? { name: stripNul(f.asset.name), ip: f.asset.ip === null ? null : stripNul(f.asset.ip), os: f.asset.os === null ? null : stripNul(f.asset.os), kind: f.asset.kind } : f.asset,
   };
 }
 
-export interface IngestReport { ingested: string[]; duplicates: string[]; campaigns?: string[] }
+export interface IngestReport { ingested: string[]; duplicates: string[]; campaigns?: string[]; /** Duplicates whose source raised the severity (audit A-9). */ escalated?: string[] }
+
+const RANK = { low: 0, medium: 1, high: 2, critical: 3 } as const;
+
+/**
+ * Audit A-9: a vendor alert Argust already stored came again with a HIGHER severity (Defender, GuardDuty,
+ * CrowdStrike… re-send an item when they update it). The Argust alert is raised to match, a dated note is
+ * added to its text, and the change is audited. Severity is never lowered and status is never changed by a
+ * source: closing or downgrading stays a person's decision. Outbound connections are told about the raise.
+ */
+async function escalateIfHigher(tenantId: string, id: string, f: Finding): Promise<boolean> {
+  const row = await inTenant(tenantId, () => queryOne<{ severity: keyof typeof RANK }>(
+    `UPDATE alerts SET severity = $3,
+            summary = left(summary || E'\n\n' || $4, 4000)
+      WHERE tenant_id = $1 AND id = $2
+        AND (CASE severity WHEN 'low' THEN 0 WHEN 'medium' THEN 1 WHEN 'high' THEN 2 ELSE 3 END) < $5
+      RETURNING severity`,
+    [tenantId, id, f.severity, `[${new Date().toISOString()}] The source raised the severity to ${f.severity}.`, RANK[f.severity]],
+  ));
+  if (!row) return false;
+  // Chat, paging and ticket connections hear of the raise: one whose threshold the alert did not reach before
+  // (PagerDuty at "critical", the alert arrived as "medium") must not stay silent. Best effort, after the raise.
+  await inTenant(tenantId, async () => {
+    const alert = await store.getAlert(tenantId, id);
+    if (alert) await transaction((client) => enqueueIntegrationMessages(client, alert, { raised: true }));
+  }).then(() => outbox.kick()).catch((e) => console.error("Argust: could not queue the severity-raise notifications:", e instanceof Error ? e.message : "unknown error"));
+  await store.audit({ tenant_id: tenantId, user_id: null, user_email: null, action: "alert.severity_raised_by_source", resource_type: "alert", resource_id: id, detail: `raised to ${f.severity} by the source`, ip_address: null }).catch(() => { /* the alert change stands; audit is best effort here */ });
+  return true;
+}
 
 export async function ingestFindings(
   tenantId: string, source: string, findings: Finding[], opts: { realtime?: (alert: Alert) => unknown } = {},
@@ -57,9 +109,10 @@ export async function ingestFindings(
       mitre_technique: f.mitre.length ? clip(f.mitre.join(", "), 200) || null : null,
       source: clip(source, 100),
       occurred_at: f.occurredAt,
-    }, { asset: f.asset ?? null, realtime: opts.realtime });
+    }, { asset: assetFor(source, f), realtime: opts.realtime });
     (alert ? report.ingested : report.duplicates).push(id);
     if (alert) stored.push(alert);
+    else if (f.severity !== "low" && await escalateIfHigher(tenantId, id, f).catch(() => false)) (report.escalated ??= []).push(id);
   }
   // Campaign detection and the automatic response run AFTER the alerts are
   // committed, and never undo or fail ingestion: a sensor must not retry (and
@@ -72,7 +125,7 @@ export async function ingestFindings(
         await respondToCampaigns(tenantId, campaigns);
       }
     } catch (error) {
-      console.error("Legion: campaign correlation failed:", error instanceof Error ? error.message : "unknown error");
+      console.error("Argust: campaign correlation failed:", error instanceof Error ? error.message : "unknown error");
     }
   }
   return report;

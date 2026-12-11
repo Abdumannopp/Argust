@@ -5,7 +5,7 @@
  * Cloudflare itself, which this machine cannot reach. Its widget script is
  * replaced (Playwright route) by a stand-in that renders a "verify" button and
  * hands out single-use tokens, and its siteverify API by a local server that
- * accepts each token exactly once. What is tested is Legion's side: the
+ * accepts each token exactly once. What is tested is Argust's side: the
  * widget appears, the forms wait for it, the token travels with the request,
  * a used token is never reused, the server refuses without one, the CSP admits
  * the widget, and a blocked widget is explained instead of failing silently.
@@ -41,7 +41,7 @@ const { chromium } = loadPlaywright();
 const SITE_KEY = "1x00000000000000000000AA";
 const SECRET = "0x4AAAAAAA-e2e-test-secret";
 
-/** Stand-in for https://challenges.cloudflare.com/turnstile/v0/api.js — the same API surface Legion uses. */
+/** Stand-in for https://challenges.cloudflare.com/turnstile/v0/api.js — the same API surface Argust uses. */
 const FAKE_WIDGET = `
 (() => {
   let n = 0;
@@ -103,7 +103,7 @@ try {
   verify = await startSiteverify();
   db = await freshDatabase(ADMIN, "legion_captcha");
   api = await startApi({
-    NODE_ENV: "development", DEPLOYMENT_MODE: "self-hosted", DATABASE_URL: db.url, JWT_SECRET: randomBytes(48).toString("hex"),
+    NODE_ENV: "development", DEPLOYMENT_MODE: "self-hosted", DATABASE_URL: db.url, JWT_SECRET: randomBytes(48).toString("hex"), PAYMENT_HASH_KEY: randomBytes(32).toString("hex"),
     LEGION_ENCRYPTION_KEYS: `cap:${randomBytes(32).toString("hex")}`, FRONTEND_URL: WEB, COOKIE_SECURE: "false",
     TURNSTILE_SECRET_KEY: SECRET, TURNSTILE_VERIFY_URL: verify.url,
   }, { port: apiPort });
