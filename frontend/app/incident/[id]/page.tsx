@@ -1,7 +1,10 @@
 "use client";
 
+import ThreatIntelCard from "@/components/ThreatIntelCard";
+import ResponseCard from "@/components/ResponseCard";
 import AlertDeliveries from "@/components/AlertDeliveries";
 import AiBadge from "@/components/AiBadge";
+import IncidentInsights from "@/components/IncidentInsights";
 import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
 import {
@@ -37,9 +40,9 @@ import { sourceLabel } from "@/lib/sources";
 
 const SEVERITY_COLOR: Record<Alert["severity"], string> = {
   critical: palette.critical,
-  high: palette.warning,
-  medium: palette.info,
-  low: palette.inkFaint,
+  high: palette.high,
+  medium: palette.warning,
+  low: palette.low,
 };
 
 // Labels come from t.common.status.
@@ -134,7 +137,7 @@ export default function IncidentDetailsPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen bg-canvas">
+      <div className="flex min-h-screen lg-app-bg">
         <Sidebar />
         <div className="flex-1 flex items-center justify-center">
           <Loader2 size={20} className="animate-spin text-ink-faint" />
@@ -145,7 +148,7 @@ export default function IncidentDetailsPage() {
 
   if (error != null && !alert) {
     return (
-      <div className="flex min-h-screen bg-canvas">
+      <div className="flex min-h-screen lg-app-bg">
         <Sidebar />
         <div className="flex-1 flex flex-col items-center justify-center gap-3">
           <div className="max-w-md w-full px-4"><ErrorNotice error={error} /></div>
@@ -172,9 +175,9 @@ export default function IncidentDetailsPage() {
     alert.ai_explanation_locale !== locale;
 
   return (
-    <div className="flex min-h-screen bg-canvas">
+    <div className="flex min-h-screen lg-app-bg">
       <Sidebar />
-      <div className="flex-1 p-4 sm:p-6">
+      <div className="flex-1 min-w-0 p-4 sm:p-6">
         <div className="max-w-4xl mx-auto">
           <button
             onClick={() => router.push("/")}
@@ -184,9 +187,9 @@ export default function IncidentDetailsPage() {
           </button>
 
           <div className="flex items-start justify-between flex-wrap gap-3 mb-6">
-            <div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <span className="text-ink-faint text-xs font-mono">{alert.id}</span>
+            <div className="min-w-0 max-w-full">
+              <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                <span className="text-ink-faint text-xs font-mono break-all">{alert.id}</span>
                 <span
                   className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded"
                   style={{ color: sevColor, backgroundColor: `${sevColor}1A` }}
@@ -197,7 +200,7 @@ export default function IncidentDetailsPage() {
                   {t.common.status[alert.status]}
                 </span>
               </div>
-              <h1 className="legion-title text-ink">
+              <h1 className="legion-title text-ink break-words">
                 {alert.title}
               </h1>
             </div>
@@ -233,7 +236,7 @@ export default function IncidentDetailsPage() {
 
           <div className="grid md:grid-cols-2 gap-4">
             {/* Left: technical details */}
-            <div className="rounded-xl border border-line bg-surface px-4">
+            <div className="lg-surface px-4 min-w-0">
               <DetailRow
                 Icon={Clock}
                 label={t.incident.detail.detected}
@@ -264,19 +267,19 @@ export default function IncidentDetailsPage() {
             </div>
 
             {/* Right: AI explanation */}
-            <div className="rounded-xl border border-line bg-surface p-4">
+            <div className="lg-surface p-4 min-w-0">
               <div className="flex items-center gap-2 mb-3">
                 <Sparkles size={14} color={palette.brandBright} />
                 <h2 className="text-ink text-sm font-medium">{t.incident.aiExplanation}</h2>
               </div>
 
-              <p className="text-ink-muted text-sm leading-relaxed mb-4">{alert.summary}</p>
+              <p className="text-ink-muted text-sm leading-relaxed mb-4 break-words">{alert.summary}</p>
 
               {alert.ai_explanation ? (
                 <>
                   <div className="bg-panel border border-line rounded-lg p-3">
                     <div className="mb-2"><AiBadge aiGenerated={alert.ai_generated === true} /></div>
-                    <p className="text-ink-soft text-sm leading-relaxed whitespace-pre-line">
+                    <p className="text-ink-soft text-sm leading-relaxed whitespace-pre-line break-words">
                       {alert.ai_explanation}
                     </p>
                   </div>
@@ -319,8 +322,13 @@ export default function IncidentDetailsPage() {
             </div>
           </div>
 
+          <IncidentInsights alert={alert} />
+
+          <ThreatIntelCard alertId={alert.id} hasSourceIp={Boolean(alert.source_ip)} />
+          <ResponseCard alertId={alert.id} target={alert.target ?? null} />
+
           {/* Suggested Actions */}
-          <div className="mt-4 rounded-xl border border-line bg-surface p-4">
+          <div className="mt-4 lg-surface p-4">
             <div className="flex items-center gap-2 mb-3">
               <Target size={14} color={palette.warning} />
               <h2 className="text-ink text-sm font-medium">{t.incident.suggestedActions}</h2>
