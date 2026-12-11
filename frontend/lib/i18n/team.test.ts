@@ -6,6 +6,7 @@ const SKILLS = [
   "vulnerability_analysis", "ai_security_red_team", "exposure_review", "alert_analysis", "security_reporting",
   "triage_priority", "incident_response", "containment_candidates", "threat_coverage",
   "secret_exposure_check", "sensitive_access_watch", "response_sla_review", "payment_fraud_review",
+  "ddos_defense",
 ];
 const AGENTS = ["Sentinel", "Hunter", "Guardian", "Oracle", "Vanguard"];
 
