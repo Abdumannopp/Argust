@@ -39,7 +39,7 @@ export default function AiSettingsSection({ isAdmin }: { isAdmin: boolean }) {
   const choice = s ? (s.tenant_setting === null ? "default" : s.tenant_setting ? "on" : "off") : "default";
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+    <div className="lg-surface p-4 flex flex-col gap-3">
       <div>
         <h2 className="text-ink text-sm font-medium">{t.ai.settings.heading}</h2>
         <p className="text-ink-faint text-[11px] mt-1">{t.ai.settings.intro}</p>
@@ -83,8 +83,10 @@ export default function AiSettingsSection({ isAdmin }: { isAdmin: boolean }) {
             <span>
               {t.ai.settings.strict}
               <span className="block text-ink-faint text-[11px]">{t.ai.settings.strictHint}</span>
+              {s.data_mode === "strict" && s.data_mode_is_default && <span className="block text-ink-faint text-[11px]">{t.ai.settings.strictDefault}</span>}
             </span>
           </label>
+          {s.data_mode === "standard" && s.provider && <p className="text-amber-300 text-xs">{t.ai.settings.standardWarning}</p>}
 
           {!isAdmin && <p className="text-ink-faint text-[11px]">{t.ai.settings.adminOnly}</p>}
           {message && <p className="text-ink-muted text-xs">{message}</p>}

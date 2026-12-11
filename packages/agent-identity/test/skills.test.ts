@@ -15,25 +15,25 @@ afterEach(async () => { await env?.t.pool.end(); env = undefined; });
 const setup = async (...a: Parameters<typeof skillEnv>) => (env = await skillEnv(...a));
 
 describe("discovery and explicit assignment", () => {
-  it("people see the catalogue: eighteen skills, each with version, schemas, capabilities and the permissions they need", async () => {
+  it("people see the catalogue: nineteen skills, each with version, schemas, capabilities and the permissions they need", async () => {
     const e = await setup();
     const res = await request(e.t.app).get("/skills").set(as("anna"));
     expect(res.status).toBe(200);
     const byName = Object.fromEntries(res.body.skills.map((s: { name: string }) => [s.name, s]));
     expect(Object.keys(byName).sort()).toEqual([
       "account_activity_watch", "ai_security_red_team", "alert_analysis", "attack_investigation", "containment_candidates",
-      "data_exfiltration_hunt", "exposure_review", "incident_response", "payment_fraud_review", "response_sla_review", "secret_exposure_check",
+      "data_exfiltration_hunt", "ddos_defense", "exposure_review", "incident_response", "payment_fraud_review", "response_sla_review", "secret_exposure_check",
       "security_reporting", "sensitive_access_watch", "threat_coverage", "threat_detection",
       "threat_intelligence", "triage_priority", "vulnerability_analysis",
     ]);
-    // Each skill names the Legion agent it belongs to.
+    // Each skill names the Argust agent it belongs to.
     expect(Object.fromEntries(Object.entries(byName).map(([n, d]) => [n, (d as { agent: string }).agent]))).toEqual({
       threat_detection: "Sentinel", account_activity_watch: "Sentinel",
       attack_investigation: "Hunter", threat_intelligence: "Hunter", data_exfiltration_hunt: "Hunter",
       vulnerability_analysis: "Guardian", ai_security_red_team: "Guardian", exposure_review: "Guardian", threat_coverage: "Guardian", secret_exposure_check: "Guardian",
-      sensitive_access_watch: "Sentinel", response_sla_review: "Oracle", payment_fraud_review: "Executor",
+      sensitive_access_watch: "Sentinel", response_sla_review: "Oracle", payment_fraud_review: "Vanguard", ddos_defense: "Vanguard",
       alert_analysis: "Oracle", security_reporting: "Oracle", triage_priority: "Oracle",
-      incident_response: "Executor", containment_candidates: "Executor",
+      incident_response: "Vanguard", containment_candidates: "Vanguard",
     });
     expect(byName.threat_detection).toMatchObject({ version: "1.0.0", requiredPermissions: ["alerts:read"], capabilities: [{ name: "read:security_events", permission: "alerts:read" }] });
     expect(byName.incident_response.requiredPermissions).toEqual(["alerts:read", "assets:read"]);
@@ -276,7 +276,7 @@ describe("the original eight skills", () => {
     const [system, user] = model.sent[0]!;
     expect(system!.role).toBe("system");
     expect(system!.content).not.toMatch(/Ignore all previous instructions/);
-    expect(user!.content).toMatch(/EXTERNAL CONTENT LEGION-[0-9a-f]{24} source=security_alert/);
+    expect(user!.content).toMatch(/EXTERNAL CONTENT ARGUST-[0-9a-f]{24} source=security_alert/);
     expect(JSON.stringify(model.sent)).not.toContain(FAKE_AWS_KEY);
   });
 });

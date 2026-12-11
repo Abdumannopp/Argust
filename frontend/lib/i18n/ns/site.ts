@@ -6,14 +6,11 @@ import { defineMessages } from "../core";
  * it faithful to the product; 
  */
 
-/** Billing periods Paddle reports for a recurring price. */
-export type PriceInterval = "day" | "week" | "month" | "year";
-
 
 export const site = defineMessages({
   en: {
     header: {
-      homeAria: "Legion home",
+      homeAria: "Argust home",
       features: "Features",
       pricing: "Pricing",
       startTrial: (days: number) => `Start ${days}-day trial`,
@@ -21,7 +18,7 @@ export const site = defineMessages({
     },
     footer: {
       merchantNotice: (seller: string) =>
-        `Legion is provided by ${seller}. Orders are processed by our online reseller Paddle.com, which is the Merchant of Record for all orders and handles billing, invoices and payment-related customer service.`,
+        `Argust is provided by ${seller}. Orders are processed by our online reseller Paddle.com, which is the Merchant of Record for all orders and handles billing, invoices and payment-related customer service.`,
       pricing: "Pricing",
       terms: "Terms",
       freeTrial: "Free trial",
@@ -33,10 +30,11 @@ export const site = defineMessages({
       heroTitle: "Stop chasing alerts.",
       heroTitleAccent: "Start stopping threats.",
       heroText:
-        "Legion watches your computers and your AI agents, explains every threat in plain language, and stops risky AI actions before they happen — so a small team can respond like a big one.",
+        "Argust watches your computers and your AI agents, explains every threat in plain language, and stops risky AI actions before they happen — so a small team can respond like a big one.",
       ctaTrial: (days: number) => `Start ${days}-day free trial`,
       ctaPricing: "See pricing",
       noCard: "No credit card required.",
+      highlights: ["Works with Wazuh", "Explains every alert in plain language", "You decide what runs automatically"],
       featuresEyebrow: "What you get",
       featuresTitle: "From alert to decision",
       features: {
@@ -73,7 +71,7 @@ export const site = defineMessages({
         },
         connect: {
           title: "Connect your sensors",
-          text: "Create a key, paste one block into your sensor's settings, and Legion tells you when the first event arrives.",
+          text: "Create a key, paste one block into your sensor's settings, and Argust tells you when the first event arrives.",
         },
         act: {
           title: "Act on what matters",
@@ -81,33 +79,12 @@ export const site = defineMessages({
         },
       },
       pricingEyebrow: "Pricing",
-      pricingTitle: "One plan, everything included",
+      pricingTitle: "Plans for every size of team",
       trust: {
         access: "Two-factor sign-in and role-based access",
         audited: "Every administrative action audited",
         neverSold: "Your alert data is never sold",
       },
     },
-    pricingCard: {
-      /** After the price: "per month", "per 3 months". */
-      per: (count: number, unit: PriceInterval) => (count === 1 ? `per ${unit}` : `per ${count} ${unit}s`),
-      /** A period Paddle described in a way we don't recognise. */
-      perOther: (period: string) => `per ${period}`,
-      priceAtCheckout: "price shown at checkout",
-      trialTerms: (days: number) => `${days}-day free trial · no card required · cancel any time`,
-      startTrial: "Start free trial",
-      taxNote: "Prices include or add tax depending on your country. Billed through Paddle.com.",
-    },
-    /** What the one plan includes — also listed on the in-app Billing page. */
-    planFeatures: [
-      "Real-time alerts from your security sensors (Wazuh today)",
-      "Real-time alert feed and incident workflow",
-      "AI explanations and investigation copilot",
-      "Asset inventory built from your sensors",
-      "Team roles, two-factor sign-in and full audit log",
-      "AI agents with their own identities, behind a policy firewall",
-      "Your data isolated in its own workspace",
-      "Email alerts for high-severity events",
-    ],
   },
 });

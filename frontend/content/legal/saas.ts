@@ -4,7 +4,7 @@ import { DATA_LOCATION } from "@/lib/site";
 
 /**
  * Legal pages for the HOSTED service (NEXT_PUBLIC_DEPLOYMENT_MODE=saas), where
- * {operator} is the seller — the company or sole proprietor who runs Legion
+ * {operator} is the seller — the company or sole proprietor who runs Argust
  * for paying customers — and Paddle.com is the Merchant of Record.
  *
  * These are a starting point written to match what the software actually
@@ -25,12 +25,12 @@ export const saasTerms: Record<Locale, LegalDoc> = {
     title: "Terms of Service",
     effectiveDate: EFFECTIVE,
     intro:
-      "These terms are an agreement between you (the organisation that signs up, and the person accepting on its behalf) and {operator} (\"we\", \"us\"), who provides the Legion security operations service at this website. By creating an account or using the service you accept them.",
+      "These terms are an agreement between you (the organisation that signs up, and the person accepting on its behalf) and {operator} (\"we\", \"us\"), who provides the Argust security operations service at this website. By creating an account or using the service you accept them.",
     sections: [
       {
         heading: "1. The Service",
         body: [
-          "Legion is a hosted security operations console. It receives security alerts from systems you connect (such as a Wazuh manager), stores them in your workspace, explains them, and helps your team track them to resolution.",
+          "Argust is a hosted security operations console. It receives security alerts from systems you connect (such as a Wazuh manager), stores them in your workspace, explains them, and helps your team track them to resolution.",
           "The service is intended for businesses and professionals, not consumers. You must be at least 18 and able to bind the organisation you sign up for.",
         ],
       },
@@ -115,7 +115,7 @@ export const saasPrivacy: Record<Locale, LegalDoc> = {
     title: "Privacy Policy",
     effectiveDate: EFFECTIVE,
     intro:
-      "This policy explains what personal data {operator} (\"we\") processes when you use the Legion service, why, who helps us, and the choices you have. For the security data your systems send into your workspace, your organisation decides what is collected; we process it on your organisation's behalf.",
+      "This policy explains what personal data {operator} (\"we\") processes when you use the Argust service, why, who helps us, and the choices you have. For the security data your systems send into your workspace, your organisation decides what is collected; we process it on your organisation's behalf.",
     sections: [
       {
         heading: "1. What We Store",
@@ -141,6 +141,7 @@ export const saasPrivacy: Record<Locale, LegalDoc> = {
           "Our hosting provider, which runs the servers your workspace is stored on, located in {dataLocation}.",
           "Our email delivery provider, which sends account emails (confirmation, password reset, invitations) and the alert notifications you enable. It receives the recipient address and the message content.",
           "An AI provider, only when AI analysis is switched on for the service: alert titles, descriptions, hostnames and IP addresses are then sent to it to produce explanations. When it is off, explanations are generated on our own servers and nothing is sent.",
+          "Cloudflare, which may sit in front of the service to filter attacks and, on sign-in pages, to check that a visitor is a person. It sees the traffic to and from the service.",
           "Each of these processes data only to provide its part of the service.",
         ],
       },
@@ -153,7 +154,9 @@ export const saasPrivacy: Record<Locale, LegalDoc> = {
       {
         heading: "5. How Long We Keep It",
         body: [
-          "Account and workspace data are kept while your account exists. After a subscription ends the workspace is locked but kept, so you can return; ask us to delete it and we will do so within 30 days. Deleted data can remain in backups for up to 14 days before those backups expire.",
+          "Account and workspace data are kept while your account exists. Resolved alerts are deleted automatically once they are older than your plan's alert history (30, 90, 180 or 365 days); open alerts are kept until they are resolved. After a subscription ends the workspace is locked but kept, so you can return; ask us to delete it and we will do so within 30 days.",
+          "We keep encrypted backups for up to 12 months. Data you delete can remain in a backup until that backup expires; it is not used for anything else, and if a backup is ever restored, deletions made since then are applied again.",
+          "The workspace audit log records who did what. After 24 months the email address and IP address in an entry are removed, leaving only an anonymous user identifier. Payment-check records are deleted after 24 months. The records of what your AI agents did (their identity, firewall, content-scan and tool-call logs) are deleted after 24 months, oldest first; the remaining records can still be verified as unaltered.",
           "Billing and tax records are kept by Paddle and by us for as long as the law requires.",
         ],
       },
@@ -186,7 +189,7 @@ export const saasRefunds: Record<Locale, LegalDoc> = {
     title: "Refund Policy",
     effectiveDate: EFFECTIVE,
     intro:
-      "Legion starts with a free trial so you can decide before paying anything. If you subscribe and it still isn't right for you, this policy explains how to get your money back.",
+      "Argust starts with a free trial so you can decide before paying anything. If you subscribe and it still isn't right for you, this policy explains how to get your money back.",
     sections: [
       {
         heading: "1. 14-Day Refund on Your First Payment",
