@@ -9,7 +9,8 @@
  * Two can be pre-authorised: block an address for a limited time (Wazuh and the dashboard read the same
  * blocklist) and e-mail the administrators. LIVE_ACTION_IDS (policy/catalog.ts) and the CHECK on
  * tenants.protection_auto_actions list those two. Four more act in the customer's own systems through a
- * response connection (isolate/release a host, disable/restore an account); they are never pre-authorised
+ * response connection (isolate/release a host, disable/restore an account, Cloudflare's Under Attack mode on/off);
+ * they are never pre-authorised
  * (RESPONSE_LIVE_ACTION_IDS). Anything else stays simulation-only (actions/simulate.ts).
  */
 import { EXECUTABLE_ACTION_IDS } from "../policy/catalog.js";
@@ -93,7 +94,8 @@ async function respondThrough(tenantId: string, action: ResponseAction, target: 
     const done = await adapter.respond({ id: c.id, tenantId, config: c.config ?? {}, secrets }, action, target, controller.signal);
     await queryAll("UPDATE integration_connections SET failures = 0, last_success_at = now(), last_error = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2", [c.id, tenantId]).catch(() => { /* health is best effort */ });
     await store.audit({
-      tenant_id: tenantId, user_id: null, user_email: null, action: `security.response.${action}`, resource_type: action.startsWith("host.") ? "host" : "account", resource_id: target.slice(0, 200),
+      tenant_id: tenantId, user_id: null, user_email: null, action: `security.response.${action}`,
+      resource_type: action.startsWith("host.") ? "host" : action.startsWith("edge.") ? "zone" : "account", resource_id: done.target.slice(0, 200),
       detail: `through ${adapter.manifest.displayName} (${c.name}), action ${ctx.actionId}`, ip_address: null,
     });
     return { did: done.did, target: done.target, through: adapter.manifest.displayName, connection: c.name };
@@ -110,6 +112,9 @@ EXECUTORS["host.isolate"] = (t, i, ctx) => respondThrough(t, "host.isolate", Str
 EXECUTORS["host.release"] = (t, i, ctx) => respondThrough(t, "host.release", String(i.host), null, ctx, viaOf(i));
 EXECUTORS["account.disable"] = (t, i, ctx) => respondThrough(t, "account.disable", String(i.account), String(i.system), ctx);
 EXECUTORS["account.enable"] = (t, i, ctx) => respondThrough(t, "account.enable", String(i.account), String(i.system), ctx);
+// The zone is the Cloudflare response connection's own: there is nothing to name, and nothing a request can point elsewhere.
+EXECUTORS["edge.under_attack"] = (t, _i, ctx) => respondThrough(t, "edge.under_attack", "cloudflare zone", null, ctx);
+EXECUTORS["edge.normal"] = (t, _i, ctx) => respondThrough(t, "edge.normal", "cloudflare zone", null, ctx);
 
 export const hasLiveExecutor = (actionId: string): boolean => actionId in EXECUTORS;
 
