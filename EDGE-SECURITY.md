@@ -126,3 +126,8 @@ attacking address through the customer's Wazuh manager (`firewall-drop`,
 expiring, audited, off by default). Many-address attacks (botnets, DDoS) are
 reported but not blocked by IP; that remains the job of an edge service like
 Cloudflare. Setup, limits and evidence: WAZUH.md, “Avtomatik javob”.
+
+For a flood, the `ddos_defense` skill (Vanguard, AGENTS.md) finds it per target and
+says which edge step fits; with a `cloudflare_response` connection an administrator
+turns Cloudflare's Under Attack mode on and off from the Defense page
+(INTEGRATIONS.md, "Cloudflare Under Attack mode"). Argust never does it on its own.
