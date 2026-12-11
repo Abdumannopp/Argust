@@ -1242,7 +1242,7 @@ export interface ResponseActionResult {
   action: { id: string; action_id: string; status: "denied" | "recorded" | "awaiting_approval" | "queued" | "running" | "executed" | "failed" | "cancelled" | "rejected" | "expired" | "simulated"; error: string | null; target: string | null };
 }
 /** Ask Argust to act in a connected system for real. Critical actions wait for two other administrators. */
-export function proposeResponse(action_id: "host.isolate" | "host.release" | "account.disable" | "account.enable", input: Record<string, unknown>, reason: string): Promise<ResponseActionResult> {
+export function proposeResponse(action_id: "host.isolate" | "host.release" | "account.disable" | "account.enable" | "edge.under_attack" | "edge.normal", input: Record<string, unknown>, reason: string): Promise<ResponseActionResult> {
   const idempotency_key = `ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
   return request("/actions", { method: "POST", body: JSON.stringify({ action_id, input, mode: "live", idempotency_key, reason }) });
 }
